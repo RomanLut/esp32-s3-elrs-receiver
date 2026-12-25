@@ -4,6 +4,7 @@
 // The IQ estimator registers (0x6000057C, 0x600005DC, 0x600005E0), tuning and gain calls come from ESP-AnalogRadio
 // (kaboom748, GPL-3.0) and ESP8266_2.4GHz_SSB_TRX (SP8ESA, MIT). The hop sequence and CRC seed follow ExpressLRS 4.0 (GPL-3.0).
 // Commands, 921600 baud: BIND <binding phrase> | UID <12 hex digits> | BIND - (forget) | RUN [seconds] [threshold] | G rf vga (gain) | ?
+// DIAG [seconds] [threshold] [channel] (list every packet heard) | OFS lo hi (accepted frequency offset) | VER 3 or 4 (ExpressLRS version; 3 is untested) | BOOT (flash mode, power cycle afterwards)
 #include <Arduino.h>
 #include <EEPROM.h>
 #include <ESP8266WiFi.h>
@@ -67,10 +68,17 @@ static bool IRAM_ATTR trigger(int thr, int shift, uint32_t limit, int *peak) {
     return false;
 }
 static uint8_t seq[240]; static int seed = -1;           // this link's hop sequence and CRC seed, made from the UID
-static bool good(const lora_pkt_t *o) { const int x = o->init ^ seed; return seed >= 0 && ((o->p[0] & 3) == 2 ? x == 0 : (x & 0x3f00) == 0); }
+static int otaver = 4;                                  // VER: ExpressLRS 3.x or 4.x
+// OFS: accepted frequency offset, 1/16 bin (0.8 kHz). Crystals differ: one ESP-01S hears its transmitter at -32, which the first limits (-16, 64) refused.
+// Packets of the two neighbouring channels fold in 196 away from the real offset, so the window must stay narrower than that.
+static int ofs_lo = -112, ofs_hi = 80;
+// 3.x puts the place within the hop (1 to 4) into the checksum of control packets, 4.x the packet counter into that of all but SYNC.
+static bool good(const lora_pkt_t *o) { const int x = o->init ^ seed; if (otaver == 3) return seed >= 0 && ((o->p[0] & 3) ? x == 0 : !(x & 0xff) && x >> 8 >= 1 && x >> 8 <= 4); return seed >= 0 && ((o->p[0] & 3) == 2 ? x == 0 : (x & 0x3f00) == 0); }
+static bool fits(const lora_pkt_t *o, int n) { const int x = o->init ^ seed, t = o->p[0] & 3; return otaver == 3 ? x == (t ? 0 : ((n & 3) + 1) << 8) : x == (t == 2 ? 0 : n & 255); }
 static uint32_t record_at(uint32_t t0, int n) { rec_at = t0; record(n, 0, 5); return cyc(); }     // same loop, so the same 128 cycles per sample
 static void hop(int ch) { set_rf_freq_offset(chip6_phy_init_ctrl[1], 2400 + ch, 410); }      // ELRS: 2400.4 + ch MHz
 #include "reply.h"
+#include "diag.h"
 static uint8_t last_rc[8]; static int64_t now_us;
 static struct { uint32_t tests, slots, tried, valid, sync, badcrc, nofix, other, late, locks, lost, hop_max, dec_max, dec_sum, acq, err_sum; int cfo, per, err_mean; } F;
 #define HOME 50
@@ -94,10 +102,10 @@ static void follow(int seconds, int thr) {
         hop(HOME); int pk; TICK(); ESP.wdtFeed(); F.acq++;
         prep(32); const bool heard = trigger(thr, 7, 16000000, &pk); prep(8); if (!heard) continue;      // 32-sample windows hear mostly the tuned channel
         record(5200, 0, 5); L_buf = buf; L_n = 5200; const uint32_t r0 = rec0; int32_t pos = 40; lora_pkt_t o; bool hit = false;
-        while (!hit && lora_find(&pos, &o)) hit = good(&o) && (o.p[0] & 3) != 2 && (L_mirror ? -o.cfo16 : o.cfo16) > -16 && (L_mirror ? -o.cfo16 : o.cfo16) < 64;
+        while (!hit && lora_find(&pos, &o)) hit = good(&o) && (otaver == 3 ? (o.p[0] & 3) == 0 : (o.p[0] & 3) != 2) && (L_mirror ? -o.cfo16 : o.cfo16) > ofs_lo && (L_mirror ? -o.cfo16 : o.cfo16) < ofs_hi;
         if (!hit) continue;
         // SFD time in cycles: 128 cycles per sample, 13 units per sample
-        uint32_t tref = r0 + (uint32_t)((int64_t)o.sfd * 128 / 13); int nref = (o.init ^ seed) & 255, per = SLOT - (L_mirror ? -o.cfo16 : o.cfo16) / 4; F.cfo = o.cfo16; const int c16 = o.cfo16;
+        uint32_t tref = r0 + (uint32_t)((int64_t)o.sfd * 128 / 13); int nref = otaver == 3 ? ((o.init ^ seed) >> 8) - 1 : (o.init ^ seed) & 255, per = SLOT - (L_mirror ? -o.cfo16 : o.cfo16) / 4; F.cfo = o.cfo16; const int c16 = o.cfo16;
         // 2. that channel comes three times per cycle: try each place
         for (int cand = 0; cand < 240 && !locked && used < total; cand++) {
             if (seq[cand] != HOME) continue;
@@ -115,9 +123,9 @@ static void follow(int seconds, int thr) {
                 if (re) { cur = seq[(idx + 1) % 240]; turnaround(t + (perf >> 6) - (1732 - T.shift) * 160, cur); c = cyc(); }       // reply first, decode this packet afterwards
                 L_buf = buf; L_n = NREC; int fr = 0; F.tried += locked;
                 const bool ok = lora_track(LEAD * 13, c16, &o, &fr); const uint32_t d = cyc() - c; if (d > F.dec_max) F.dec_max = d; F.dec_sum += d / 160;
-                const int x = o.init ^ seed, want = n & 255; bool v = false;
+                const int x = o.init ^ seed; bool v = false;
                 if (!ok) F.nofix += locked;
-                else if (((o.p[0] & 3) != 2 && x == want) || ((o.p[0] & 3) == 2 && x == 0)) v = true;
+                else if (fits(&o, n)) v = true;
                 else { F.badcrc += locked; if ((x & 0x3f00) == 0) F.other += locked; }
                 if (v) {
                     got++; miss = 0; wv++; if (locked) { F.valid++; F.sync += (o.p[0] & 3) == 2; if ((o.p[0] & 3) == 0) memcpy(last_rc, o.p, 8); note(o.p, n, idx); }
@@ -153,13 +161,13 @@ static void gain(int rf, int vga) {
 }
 // ---- binding: UID -> hop sequence and CRC seed, as ExpressLRS 4.0 does ----
 static void link_from_uid(const uint8_t *u) {
-    uint32_t r = (uint32_t)u[2] << 24 | (uint32_t)u[3] << 16 | (uint32_t)u[4] << 8 | (uint8_t)(u[5] ^ 4);
+    uint32_t r = (uint32_t)u[2] << 24 | (uint32_t)u[3] << 16 | (uint32_t)u[4] << 8 | (uint8_t)(u[5] ^ otaver);
     for (int i = 0; i < 240; i++) seq[i] = i % 80 == 0 ? 40 : i % 80 == 40 ? 0 : i % 80;
     for (int i = 0; i < 240; i++) if (i % 80) {
         r = (214013u * r + 2531011u) & 0x7fffffffu; const int j = i / 80 * 80 + (int)((r >> 16) % 79) + 1;
         const uint8_t t = seq[i]; seq[i] = seq[j]; seq[j] = t;
     }
-    seed = (((int)u[4] << 8 | u[5]) ^ 0x0400) & 0x3fff; uid4 = u[4]; uid5 = u[5]; L_mirror = !(u[5] & 1);
+    seed = (((int)u[4] << 8 | u[5]) ^ (otaver == 3 ? 3 : 0x0400)) & 0x3fff; uid4 = u[4]; uid5 = u[5]; L_mirror = !(u[5] & 1);
 }
 static int g_rf = 4, g_vga = 4;
 static void radio() { wifi_set_channel(7); delay(40); set_rf_freq_offset(chip6_phy_init_ctrl[1], 2442, -1638); gain(g_rf, g_vga); }     // right before listening: the Wi-Fi code changes the gain
@@ -187,11 +195,18 @@ void loop() {
         Serial.printf("UID %u,%u,%u,%u,%u,%u (compare with your radio's; keep it private)\n", h[0], h[1], h[2], h[3], h[4], h[5]);
     } else if (!strncmp(l, "UID ", 4) && strlen(l) == 16) {
         uint8_t u[6]; for (int i = 0; i < 6; i++) { const char h[3] = {l[4 + 2 * i], l[5 + 2 * i], 0}; u[i] = strtol(h, 0, 16); } store(u);
+    } else if (sscanf(l, "VER %d", &a) == 1 && (a == 3 || a == 4)) {
+        otaver = a; if (EEPROM.read(0) == 0xE1) { uint8_t u[6]; for (int i = 0; i < 6; i++) u[i] = EEPROM.read(1 + i); link_from_uid(u); } Serial.printf("OK version %d.x until reset\n", a);
+    } else if (sscanf(l, "OFS %d %d", &a, &b) == 2 && a < b) { ofs_lo = a; ofs_hi = b; Serial.printf("OK offset\n");
+    } else if (!strcmp(l, "BOOT")) { Serial.printf("OK flash mode\n"); Serial.flush(); delay(50); ESP.rebootIntoUartDownloadMode();
+    } else if (!strncmp(l, "DIAG", 4)) {
+        int ch = HOME; b = 2500; sscanf(l + 4, "%d %d %d", &a, &b, &ch); a = constrain(a, 1, 60); ch = constrain(ch, 0, 79);
+        if (seed < 0) Serial.printf("ERR not bound\n"); else { Serial.printf("listening for %d s\n", a); Serial.flush(); radio(); diag(a, b, ch); }
     } else if (reply_command(l)) {
     } else if (!strncmp(l, "RUN", 3)) {
         sscanf(l + 3, "%d %d", &a, &b); if (seed < 0) Serial.printf("ERR not bound\n"); else { Serial.printf("listening for %d s\n", a = constrain(a, 1, 300)); Serial.flush(); radio();
             prep(8); const uint32_t ps = xt_rsil(15), t = record(4000, 0, 5); xt_wsr_ps(ps); const uint32_t c100 = t / 40;      // cycles per sample * 100
-            if (c100 < 12790 || c100 > 12810) Serial.printf("ERR %u.%02u cycles per sample, 128 needed: compiled differently?\n", c100 / 100, c100 % 100); else { if (T.mode == 2) a = min(a, 60); radio(); reply_begin(); radio(); follow(a, b); if (T.mode) reply_report(); if (T.mode == 2) T.mode = 0; } }
+            if (c100 < 12790 || c100 > 12810) Serial.printf("ERR %u.%02u cycles per sample, 128 needed: compiled differently?\n", c100 / 100, c100 % 100); else { if (otaver == 3) T.mode = 0; if (T.mode == 2) a = min(a, 60); radio(); reply_begin(); radio(); follow(a, b); if (T.mode) reply_report(); if (T.mode == 2) T.mode = 0; } }
     } else if (sscanf(l, "G %d %d", &a, &b) == 2 && a >= 0 && a <= 6 && b >= 0 && b <= 7) { g_rf = a; g_vga = b; Serial.printf("OK gain\n"); }
-    else Serial.printf("%s | BIND <binding phrase>, UID <12 hex>, BIND -, RUN [seconds] [threshold], G rf vga\n", seed >= 0 ? "bound" : "not bound");
+    else Serial.printf("%s | BIND <binding phrase>, UID <12 hex>, BIND -, RUN [seconds] [threshold], DIAG [seconds] [threshold] [channel], VER 3|4, OFS lo hi, BOOT, G rf vga\n", seed >= 0 ? "bound" : "not bound");
 }
