@@ -2,10 +2,10 @@
 // ESP8266 telemetry replies at 250 Hz: LoRa chirps from the PHY's tone generator. The packet before a reply is recorded, the reply goes out at
 // once, and that packet is decoded afterwards (as in ../firmware-c3). Radio path from ESP-AnalogRadio (kaboom748, GPL-3.0) and
 // ESP8266_2.4GHz_SSB_TRX (SP8ESA, MIT). See "Safety and law" in ../README.md.
-// Off at boot and again after every run. TXON | TXDRY (everything but the radio) | TXOFF | TXSHIFT us | TXWDT (timer test, sends nothing)
+// In RUN: off at boot and again after every run, made-up values. In CRSF: telemetry of the flight controller, TLM OFF turns it off. TXON | TXDRY (everything but the radio) | TXOFF | TXSHIFT us | TXWDT (timer test, sends nothing)
 #pragma once
-#define COMBO_RF_LINK                             // demo data only: do not look at the ARM bit
-#include "telemetry.h"
+#define COMBO_RF_LINK                             // replies also while the ARM switch is on
+#include "downlink.h"
 extern "C" { void NmiTimSetFunc(void (*)(void)); void set_txdc_pbus(int gain, int8_t *dc, int apply); }
 #define TONE1 0x600005B8u
 #define TONE2 0x600005BCu
@@ -22,7 +22,7 @@ static const int PATH_CYC = 32 * 160;             // the path is switched on thi
 #define WM(a, v) do { WR(a, v); __asm__ volatile("memw" ::: "memory"); } while (0)
 static uint8_t kup[UPD], kdn[UPD], plan[43];
 static history_t H; static int8_t dc[2]; static uint8_t uid4, uid5;
-static struct { int mode, shift; bool rf_next; unsigned planned, refused, attempts, sent[3], acks, state, res[8]; bool wait; uint8_t prev; int64_t cool; int late; unsigned slow; uint32_t on, on_max, tune_max, back_max, plan_max; int spare; unsigned wd, was14, scale_moved; uint32_t scale_max; bool mark; } T;
+static struct { int mode, shift; bool rf_next; unsigned planned, refused, res[8]; int late; unsigned slow; uint32_t on, on_max, tune_max, back_max, plan_max; int spare; unsigned wd, was14, scale_moved; uint32_t scale_max; bool mark; } T;
 unsigned elrs_crc14(const uint8_t *d, int n, unsigned crc) {
     for (int i = 0; i < n; i++) { crc ^= (unsigned)d[i] << 6; for (int b = 0; b < 8; b++) crc = crc & 0x2000 ? (crc << 1) ^ 0x2E57 : crc << 1; crc &= 0x3fff; }
     return crc;
@@ -64,14 +64,12 @@ static bool IRAM_ATTR pll_ok() { return (ana_rd(7) & 0xD8) == 0xC0; }
 // Bit 7 is the one libphy's wait_rfpll_cal_end() waits for. Bits 3 and 4 were set at 2100-2300 MHz, below the range (TXPLL); they were not set at 2700-2900.
 static void tune_tx(int ch) { set_rf_freq_offset(chip6_phy_init_ctrl[1], 2400 + ch, 410 - 1280 + 142); }     // 1.25 MHz below, 0.139 correction
 static inline bool ours(int slot) { return T.mode && H.denom >= 2 && !(slot & (H.denom - 1)); }
-// Choose and encode the reply for `slot`: link statistics, or the next piece of the demo data until the transmitter confirms it.
+// Choose and encode the reply for `slot`: link statistics or a piece of telemetry (downlink.h).
 static bool reply_plan(int slot, int64_t now) {
-    if (T.wait && H.dl_ack_valid && H.dl_ack != T.prev) { T.wait = false; T.acks++; if (T.state < 2) T.state++; else { T.state = 0; T.cool = now + 300000; demo_msg++; } }
-    const bool stats = T.state == 0 && !T.wait && (now < T.cool || T.attempts % 4 == 0); const unsigned pkg = T.state == 0 ? 1 : T.state == 1 ? 2 : 0; uint8_t pkt[8];
-    if (!prepare_stats(&H, slot, now + 6000, (unsigned)seed, pkt)) { T.refused++; return false; }
-    if (!stats) { prepare_battery_payload(pkt, pkg, slot, (unsigned)seed); T.prev = H.dl_ack; T.wait = true; T.sent[pkg == 1 ? 0 : pkg == 2 ? 1 : 2]++; }
+    uint8_t pkt[8]; if (!prepare_stats(&H, slot, now + 6000, (unsigned)seed, pkt)) { T.refused++; return false; }
+    const int piece = dl_plan(&H, slot, now); if (piece >= 0) dl_packet(pkt, piece, slot, (unsigned)seed);
     memset(plan, 0, 14); static const uint8_t mid[7] = {8, 16, 64, 64, 65, 1, 1}; memcpy(plan + 14, mid, 7); encode_li_any(pkt, plan + 21, 6, 8);
-    T.planned++; T.attempts++; return true;
+    T.planned++; return true;
 }
 static void IRAM_ATTR play(uint32_t dl, uint32_t off) {
     uint32_t rem = 0; int w = 0;
@@ -87,7 +85,7 @@ static void IRAM_ATTR play(uint32_t dl, uint32_t off) {
     WM(TONE1, off); if (w > T.late) T.late = w; T.slow += w > 160;
 }
 static void reply_begin() {                       // once per run, interrupts still on
-    const int m = T.mode, s = T.shift; const bool k = T.mark; memset(&T, 0, sizeof T); T.mode = m; T.shift = s; T.mark = k; T.spare = 1 << 30; memset(&H, 0, sizeof H); H.model = 255; H.sync_slot = H.rc_slot = H.last_slot = -1; rp = &elrs_rates[0];
+    const int m = T.mode, s = T.shift; const bool k = T.mark; memset(&T, 0, sizeof T); memset(&D, 0, sizeof D); dl_link(); T.mode = m; T.shift = s; T.mark = k; T.spare = 1 << 30; memset(&H, 0, sizeof H); H.model = 255; H.sync_slot = H.rc_slot = H.last_slot = -1; rp = &elrs_rates[0];
     float eu = 0, ed = 0;                         // rounding error carried on, so the phase stays right
     for (int j = 0; j < UPD; j++) {
         const float f = (L_mirror ? -10.4f : 10.4f) * ((j + .5f) / UPD - .5f), xu = KC + f + eu, xd = KC - f + ed; const int ku = (int)floorf(xu + .5f), kd = (int)floorf(xd + .5f);
@@ -116,8 +114,8 @@ static void IRAM_ATTR turnaround(uint32_t launch, int ch) {
     T.res[r]++; const uint32_t t1 = cyc(); hop(ch); const uint32_t b = cyc() - t1; if (b > T.back_max) T.back_max = b;
 }
 static void reply_report() {
-    Serial.printf("TX mode=%d ratio=1:%u planned=%u refused=%u | done=%u late=%u pll=%u path=%u timer=%u | data=%u/%u/%u acks=%u confirm=%u | us on<=%u tune<=%u back<=%u plan<=%u spare>=%d, steps late<=%d cycles (over 1 us: %u), was14=%u, power setting moved=%u (%u us), dc=%d,%d sync=%u reject=%u rssi=%d snr=%d/4\n",
-        T.mode, H.denom, T.planned, T.refused, T.res[0], T.res[1], T.res[2], T.res[3], T.res[4], T.sent[0], T.sent[1], T.sent[2], T.acks, H.ul_count, T.on_max, T.tune_max / 160, T.back_max / 160, T.plan_max / 160, T.spare == 1 << 30 ? 0 : T.spare / 160, T.late, T.slow, T.was14, T.scale_moved, T.scale_max / 160, dc[0], dc[1], H.match_count, H.rejected_sync, H.rssi, H.snr_q4);
+    Serial.printf("TX mode=%d ratio=1:%u planned=%u refused=%u | done=%u late=%u pll=%u path=%u timer=%u | pieces=%u confirmed=%u messages=%u restarts=%u uplink=%u | us on<=%u tune<=%u back<=%u plan<=%u spare>=%d, steps late<=%d cycles (over 1 us: %u), was14=%u, power setting moved=%u (%u us), dc=%d,%d sync=%u reject=%u rssi=%d snr=%d/4\n",
+        T.mode, H.denom, T.planned, T.refused, T.res[0], T.res[1], T.res[2], T.res[3], T.res[4], D.pieces, D.acks, D.messages, D.restarts, H.ul_count, T.on_max, T.tune_max / 160, T.back_max / 160, T.plan_max / 160, T.spare == 1 << 30 ? 0 : T.spare / 160, T.late, T.slow, T.was14, T.scale_moved, T.scale_max / 160, dc[0], dc[1], H.match_count, H.rejected_sync, H.rssi, H.snr_q4);
 }
 static bool reply_command(const char *l) {
     int v;

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Shows the CRSF output of a receiver (420000 baud): python3 tools/crsf.py PORT [seconds]. Needs pyserial.
+--telemetry: play a flight controller too, with made-up battery, GPS, attitude, height and flight mode values that change slowly.
 --stop: leave the ESP8266 receiver's CRSF mode afterwards, so that it takes commands again at 921600 baud."""
+import struct
 import sys
 import time
 
@@ -48,17 +50,36 @@ def us(value):
     return round((value - 992) * 5 / 8 + 1500)
 
 
+def frame(kind, contents):
+    body = bytes([kind]) + contents
+    return bytes([0xC8, len(body) + 1]) + body + bytes([crc8(body)])
+
+
+def telemetry(step):
+    """The next made-up frame. Position 10 N 20 E, nothing real."""
+    t = step // 5
+    volts, amps, used, left = 160 - t // 5 % 40, 50 + t % 20, t % 5000, 99 - t // 5 % 90
+    return [
+        lambda: frame(0x08, struct.pack(">HH", volts, amps) + used.to_bytes(3, "big") + bytes([left])),
+        lambda: frame(0x02, struct.pack(">iiHHHB", 100000000 + t, 200000000 + t, 100 + t % 50, t * 100 % 36000, 1000 + t % 100, 7 + t // 10 % 10)),
+        lambda: frame(0x1E, struct.pack(">hhh", t * 100 % 3000, -(t * 50 % 3000), t * 200 % 31000)),
+        lambda: frame(0x09, struct.pack(">H", 10000 + t % 1000)),
+        lambda: frame(0x21, [b"ANGL", b"HOR", b"ACRO"][t // 50 % 3] + b"\0"),
+    ][step % 5]()
+
+
 def signed(x):
     return x - 256 if x > 127 else x
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a != "--stop"]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
     port = serial.Serial()
     port.port, port.baudrate, port.timeout, port.dtr, port.rts = args[0], 420000, 0.02, False, False
     port.open()
     seconds = float(args[1]) if len(args) > 1 else 1e9
     parser, start, shown, last = Parser(), time.time(), time.time(), None
+    send, step, next_send = "--telemetry" in sys.argv, 0, time.time()
     count, link, chan, low, high, gap = 0, None, None, [9999] * 16, [0] * 16, 0
     try:
         while time.time() - start < seconds:
@@ -70,6 +91,9 @@ def main():
                 elif kind == 0x14 and len(contents) == 10:
                     link = contents
             now = time.time()
+            if send and now >= next_send:
+                port.write(telemetry(step))
+                step, next_send = step + 1, max(next_send + 0.02, now)          # 50 frames per second, 10 of each kind
             if now - shown >= 1:
                 text = " ".join(str(us(c)) for c in chan) if chan and count else "no channels"
                 if link:

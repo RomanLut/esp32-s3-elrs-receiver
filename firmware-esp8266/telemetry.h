@@ -6,6 +6,9 @@
 unsigned elrs_crc14(const uint8_t *d, int n, unsigned init);
 #include "rates.h"
 static uint8_t elrs_model = 255;        // our model number for Model Match, 255 = off
+// A link report carries a piece of telemetry too. Number 0 would be the last piece: the radio would end a half-sent message there and pass it on cut short.
+// This number is never the expected one (at most 13 pieces), so the radio ignores it. 127 would mean resync.
+#define STATS_INDEX 126u
 #define UL_RESYNC 14u   /* ELRS_MSP_MAX_PACKAGES: 65-byte buffer / 5 bytes + 1 */
 
 // Encode an eight-byte SF6 long-interleaved packet. Parallel bit planes and
@@ -110,7 +113,7 @@ static bool prepare_stats(const history_t *h, int32_t slot, int64_t launch,
     unsigned good = __builtin_popcountll(h->valid & ((UINT64_C(1) << count)-1));
     if (good < 12) return false;
     memset(pkt,0,8);
-    pkt[1] = h->ul_confirm ? 128 : 0;
+    pkt[1] = (h->ul_confirm ? 128 : 0) | STATS_INDEX;
     pkt[2] = -h->rssi;
     pkt[3] = h->model == elrs_model ? 128 : 0;        // the radio warns on a mismatch, as with a real receiver
     const unsigned expected = 64 - 64/h->denom;       // uplink packets among the last 64 slots
@@ -120,50 +123,4 @@ static bool prepare_stats(const history_t *h, int32_t slot, int64_t launch,
     pkt[0] = (crc >> 8) << 2;
     pkt[7] = crc;
     return true;
-}
-
-// Fake CRSF battery sensor telemetry sent as ELRS DATA downlink packets.
-// The Pico reads voltage bytes 3..4 as big-endian 100 mV units (84 = 8.4 V).
-static uint8_t combo_crsf_crc8(const uint8_t *data, unsigned len) {
-    uint8_t crc = 0;
-    for (unsigned i = 0; i < len; i++) {
-        crc ^= data[i];
-        for (unsigned b = 0; b < 8; b++)
-            crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0xd5) : (uint8_t)(crc << 1);
-    }
-    return crc;
-}
-
-// Demo contents. Even messages: battery, moving 7.0 ... 8.4 V. Odd ones: flight mode text, 6 to 10 characters (three pieces).
-static unsigned demo_msg;
-static const char *const demo_text[] = {"villimikko", "bare ESP32", "no LoRa IC", "250Hz ELRS"};
-static void prepare_battery_payload(uint8_t pkt[8], unsigned package, int32_t slot, unsigned base) {
-    uint8_t frame[15]; unsigned total = 12;
-    frame[0] = 0xC8;              // CRSF sync
-    frame[1] = 10;                // type(1) + payload(8) + crc(1)
-    frame[2] = 0x08;              // CRSF_FRAMETYPE_BATTERY_SENSOR
-    const unsigned step = demo_msg / 2 % 28;
-    uint16_t volts = 70 + (step < 14 ? step : 28 - step);
-    frame[3] = (uint8_t)(volts >> 8);
-    frame[4] = (uint8_t)volts;
-    frame[5] = 0; frame[6] = 0;   // current (ignored by the Pico parser)
-    frame[7] = 0; frame[8] = 0; frame[9] = 0;  // capacity
-    frame[10] = 77;               // remaining %
-    frame[11] = combo_crsf_crc8(&frame[2], 9);
-    if (demo_msg & 1) {
-        const char *t = demo_text[demo_msg / 2 % 4]; const unsigned n = strlen(t) + 1;     // with the closing zero
-        frame[1] = n + 2; frame[2] = 0x21;                                                  // CRSF_FRAMETYPE_FLIGHT_MODE
-        memcpy(&frame[3], t, n); frame[3 + n] = combo_crsf_crc8(&frame[2], n + 1); total = n + 4;
-    }
-
-    unsigned off = package == 1 ? 0 : package == 2 ? 5 : 10;
-    unsigned len = package == 0 ? total - 10 : 5;
-    const uint8_t confirm = pkt[1] & 128;       // from prepare_stats, which always runs first
-    memset(pkt, 0, 8);
-    pkt[0] = 1;                   // PACKET_TYPE_DATA
-    pkt[1] = (uint8_t)(package & 0x7f) | confirm;
-    for (unsigned i = 0; i < len; i++) pkt[2 + i] = frame[off + i];
-    uint16_t crc = elrs_crc14(pkt, 7, base ^ (slot & 255));
-    pkt[0] = (uint8_t)(1u | ((crc >> 8) << 2));
-    pkt[7] = (uint8_t)crc;
 }

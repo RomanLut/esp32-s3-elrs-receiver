@@ -2,14 +2,14 @@
 // CRSF output for a flight controller, 420000 baud on the TX pin (GPIO1), from the power-on when bound.
 // The link is followed with interrupts off, so frames go straight into the UART's 128-byte buffer: 26 bytes per control packet, 14 for the link statistics.
 // Channels go out with every control packet that counts (rcout.h) and stop when packets stop: that is the failsafe. The link statistics go on with 0 %.
-// Telemetry from the flight controller is not used, and nothing is transmitted.
+// Telemetry comes in on the RX pin (GPIO3), same speed, and goes to the radio in its telemetry slots (downlink.h, reply.h), unless TLM OFF.
 #pragma once
-#include "rcout.h"
+#include "downlink.h"
 #define CRSF_BAUD 420000
 enum { CRSF_LOST = 500, CRSF_QUIET = 500000, CRSF_SEARCH = 20000000 };      // slots without a packet until the link is searched again; us until 0 %; us
 static struct {
     bool on, stop, sure, known, hybrid; uint8_t power; int thr, lock_n; uint16_t chan[CHANNELS]; gate_t gate; link_info_t link;
-    int64_t base, now, link_us, lost_us, rc_us, first_us; int stop_at, stops; unsigned frames, links, full, locks, gaps; uint32_t gap_max;
+    int64_t base, now, link_us, lost_us, rc_us, first_us; int stop_at, stops; unsigned frames, links, full, locks, gaps, in_full; uint32_t gap_max;
 } C;
 static bool crsf_put(const uint8_t *f, int n) {
     if ((int)((USS(0) >> USTXC) & 0xff) + n > 126) { C.full++; return false; }
@@ -22,9 +22,17 @@ static void crsf_hear(uint8_t b) {
     if (b == "STOP\n"[C.stop_at]) { if (++C.stop_at == 5) { C.stop_at = 0; if (++C.stops == 3) C.stop = true; } }
     else { C.stops = 0; C.stop_at = b == 'S'; }
 }
+static void crsf_in(uint8_t b) { crsf_hear(b); dl_byte(b); }
+// The buffer holds 128 bytes, 3 ms at full speed, and one slot is 4 ms: call this several times per slot.
+static void crsf_listen(void) {
+#ifdef UIOF
+    if (USIR(0) & (1u << UIOF)) { USIC(0) = 1u << UIOF; C.in_full++; }
+#endif
+    for (int n = USS(0) & 0xff; n > 0; n--) crsf_in((uint8_t)USF(0));
+}
 // Every slot, and between two attempts to find the link.
 static void crsf_tick(int64_t us) {
-    C.now = C.base + us; for (int n = USS(0) & 0xff; n > 0; n--) crsf_hear((uint8_t)USF(0));
+    C.now = C.base + us; crsf_listen();
     if (!C.frames || C.now - C.link_us < 100000) return;
     C.link_us = C.now; link_info_t l = C.link; if (C.now - C.rc_us > CRSF_QUIET) l.lq = 0;       // no channels: no link, whatever else still arrives
     uint8_t f[32]; C.links += crsf_put(f, frame_link(&l, f));

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A bare ESP8266EX as a two-way ExpressLRS 2.4 GHz link (250 Hz): raw samples in, chirps from the tone generator out (reply.h; off at boot).
+// A bare ESP8266EX as a two-way ExpressLRS 2.4 GHz link (250 Hz): raw samples in, chirps from the tone generator out (reply.h).
 // While it follows the link, interrupts are off. CRSF output for a flight controller: crsf.h. An experiment, not for flying.
 // The IQ estimator registers (0x6000057C, 0x600005DC, 0x600005E0), tuning and gain calls come from ESP-AnalogRadio
 // (kaboom748, GPL-3.0) and ESP8266_2.4GHz_SSB_TRX (SP8ESA, MIT). The hop sequence and CRC seed follow ExpressLRS 4.0 (GPL-3.0).
 // Commands, 921600 baud: BIND <binding phrase> | UID <12 hex digits> | BIND - (forget) | RUN [seconds] [threshold] | G rf vga (gain) | ?
 // DIAG [seconds] [threshold] [channel] (list every packet heard) | OFS lo hi (accepted frequency offset) | VER 3 or 4 (ExpressLRS version; 3: only RUN and DIAG, only with Wide switches, untested) | BOOT (flash mode, power cycle afterwards)
+// TLM ON or TLM OFF (in CRSF: telemetry from the flight controller to the radio, stored; ON as delivered. OFF: nothing is transmitted)
 // CRSF [seconds] (output now; without seconds until three lines STOP at 420000 baud) | CRSF ON or CRSF OFF (start at power-on, stored)
 // MODEL 0 to 63 or MODEL OFF (Model Match: the receiver number set in the radio, for CRSF, stored)
 #include <Arduino.h>
@@ -123,9 +124,10 @@ static void follow(int seconds, int thr) {
                 if (seq[idx] != cur) { cur = seq[idx]; const uint32_t c = cyc(); hop(cur); const uint32_t d = cyc() - c; if (d > F.hop_max) F.hop_max = d; }
                 const int32_t room = (int32_t)(t + start_off - cyc()); if (room < 0) { F.late += locked; miss += locked; continue; }
                 now_us = (int64_t)used * 32 / 5; bool re = false;
-                if (locked && ours(n + 1)) { const uint32_t c = cyc(); re = reply_plan(n + 1, now_us); if (re && T.mark && seq[(idx + 1) % 240] >= 33 && seq[(idx + 1) % 240] <= 46) USF(0) = '!'; const uint32_t d = cyc() - c; if (d > T.plan_max) T.plan_max = d; if ((int32_t)(t + start_off - cyc()) < 0) { F.late++; continue; } }
-                uint32_t c = record_at(t + start_off, NREC);
-                if (re) { cur = seq[(idx + 1) % 240]; turnaround(t + (perf >> 6) - (1732 - T.shift) * 160, cur); c = cyc(); }       // reply first, decode this packet afterwards
+                if (locked && ours(n + 1)) { const uint32_t c = cyc(); re = reply_plan(n + 1, now_us); if (re && T.mark && !C.on && seq[(idx + 1) % 240] >= 33 && seq[(idx + 1) % 240] <= 46) USF(0) = '!'; const uint32_t d = cyc() - c; if (d > T.plan_max) T.plan_max = d; if ((int32_t)(t + start_off - cyc()) < 0) { F.late++; continue; } }
+                uint32_t c = record_at(t + start_off, NREC); if (C.on) crsf_listen();
+                if (re) { cur = seq[(idx + 1) % 240]; turnaround(t + (perf >> 6) - (1732 - T.shift) * 160, cur); if (C.on) crsf_listen(); }
+                c = cyc();       // reply first, decode this packet afterwards
                 L_buf = buf; L_n = NREC; int fr = 0; F.tried += locked;
                 const bool ok = lora_track(LEAD * 13, c16, &o, &fr); const uint32_t d = cyc() - c; if (d > F.dec_max) F.dec_max = d; F.dec_sum += d / 160;
                 const int x = o.init ^ seed; bool v = false;
@@ -143,7 +145,7 @@ static void follow(int seconds, int thr) {
                 // A wrong place in the hop sequence still gets a few packets (neighbouring channels, about 1 in 15), so ask for many
                 if (!locked && got >= 12) {
                     locked = true; F.locks++; ws = wv = 0;
-                    H.valid = 0; H.last_slot = H.rc_slot = H.sync_slot = -1; H.rc_count = 0; H.matched = false;       // slot numbers start again
+                    H.valid = 0; H.last_slot = H.rc_slot = H.sync_slot = -1; H.rc_count = 0; H.matched = false; dl_link();       // slot numbers start again
                     if (C.on) crsf_lock(n);
                 }
                 if (locked && ++ws == 250) { if (wv < 50 && !C.sure) miss = 9999; ws = wv = 0; }      // and drop a lock that hears too little
@@ -189,25 +191,27 @@ static bool sampling() {                                 // the recording loop m
     if (c100 >= 12790 && c100 <= 12810) return true;
     Serial.printf("ERR %u.%02u cycles per sample, 128 needed: compiled differently?\n", c100 / 100, c100 % 100); return false;
 }
+static bool tlm_on = true;                               // TLM
 static void crsf_run(int seconds) {                      // 0: until STOP
     radio(); if (!sampling()) return;
     Serial.printf("OK CRSF, %d baud from now on\n", CRSF_BAUD); Serial.flush(); delay(2); Serial.updateBaudRate(CRSF_BAUD);
     memset(&C, 0, sizeof C); C.on = true; C.thr = 2500; for (int k = 0; k < CHANNELS; k++) C.chan[k] = k == 4 || k == 13 ? 191 : 992;      // not received yet: middle, arm switch off
-    T.mode = 0; reply_begin();                           // receive only
+    T.mode = tlm_on ? 2 : 0; reply_begin();
     while (!C.stop) {
         const int left = seconds - (int)(C.base / 1000000); if (seconds && left <= 0) break;
         radio(); C.lost_us = C.now = C.base; follow(seconds ? left : 0, 0);
-        while (Serial.available()) crsf_hear(Serial.read());
+        while (Serial.available()) crsf_in(Serial.read());
     }
     C.on = C.sure = false; Serial.flush(); delay(2); Serial.updateBaudRate(921600); while (Serial.available()) Serial.read();
     Serial.printf("\nOK CRSF %d s: channel frames=%u link frames=%u buffer full=%u | first after %d ms, longest gap %u ms, gaps over 100 ms: %u | locks=%u filtered=%u level=%d | last part: slots=%u valid=%u late=%u lost=%u shifted=%u recentred=%u lq=%d rssi=%d ratio=1:%u %s model=%d\n",
         (int)(C.base / 1000000), C.frames, C.links, C.full, C.frames ? (int)(C.first_us / 1000) : -1, C.gap_max, C.gaps, C.locks, C.gate.jumps, C.thr, F.slots, F.valid, F.late, F.lost, F.shifted, F.recentred, C.link.lq, C.link.rssi, H.denom, C.hybrid ? "hybrid" : "wide", H.model == 255 ? -1 : H.model);
+    if (T.mode) { Serial.printf("Telemetry: frames from the flight controller=%u, replaced by newer=%u, input buffer full=%u\n", D.heard, D.replaced, C.in_full); reply_report(); T.mode = 0; }
     if (H.matched && ((H.model ^ elrs_model) & 63)) {
         if (H.model == 255) Serial.printf("No channels: Model Match is off in the radio, but the receiver has number %d. Type MODEL OFF\n", elrs_model);
         else Serial.printf("No channels: the radio's Model Match does not fit. Switch it off there, or type MODEL %d\n", H.model);
     }
 }
-// Settings at 7 (CRSF at power-on: 0 = off) and 8 (Model Match number), each with a check byte 2 further on. The sector can hold remains of an earlier
+// Settings at 7 (CRSF at power-on: 0 = off), 8 (Model Match number) and 11 (telemetry: 0 = off), each with a check byte 2 further on. The sector can hold remains of an earlier
 // firmware (on an ESP-01S the original AT firmware had left text there), so a value counts only with its check byte.
 static int setting(int at) { const int v = EEPROM.read(at); return EEPROM.read(at + 2) == (v ^ 0xA5) ? v : -1; }
 static void setting_store(int at, uint8_t v) { EEPROM.write(at, v); EEPROM.write(at + 2, v ^ 0xA5); Serial.printf(EEPROM.commit() ? "OK stored\n" : "ERR flash\n"); }
@@ -224,7 +228,8 @@ void setup() {
     buf = (uint32_t *)malloc(4 * MAXN); EEPROM.begin(16);
     if (EEPROM.read(0) == 0xE1) { uint8_t u[6]; for (int i = 0; i < 6; i++) u[i] = EEPROM.read(1 + i); link_from_uid(u); }
     if (setting(8) >= 0 && setting(8) < 64) elrs_model = setting(8);
-    Serial.printf("\nREADY %s, %s\n", buf ? "ELRS 250 Hz two-way, transmit off" : "ERR no memory", seed >= 0 ? "bound" : "not bound: type BIND <binding phrase>");
+    tlm_on = setting(11) != 0;
+    Serial.printf("\nREADY %s, %s\n", buf ? tlm_on ? "ELRS 250 Hz, telemetry on" : "ELRS 250 Hz, telemetry off" : "ERR no memory", seed >= 0 ? "bound" : "not bound: type BIND <binding phrase>");
     if (buf && seed >= 0 && setting(7) != 0) { auto_at = (millis() + 1500) | 1; Serial.printf("CRSF starts in 1.5 s. A line with only ? prevents it\n"); }
 }
 void loop() {
@@ -244,6 +249,7 @@ void loop() {
         otaver = a; if (EEPROM.read(0) == 0xE1) { uint8_t u[6]; for (int i = 0; i < 6; i++) u[i] = EEPROM.read(1 + i); link_from_uid(u); } Serial.printf("OK version %d.x until reset\n", a);
     } else if (sscanf(l, "OFS %d %d", &a, &b) == 2 && a < b) { ofs_lo = a; ofs_hi = b; Serial.printf("OK offset\n");
     } else if (!strcmp(l, "CRSF ON") || !strcmp(l, "CRSF OFF")) { setting_store(7, l[6] == 'N');
+    } else if (!strcmp(l, "TLM ON") || !strcmp(l, "TLM OFF")) { tlm_on = l[5] == 'N'; setting_store(11, tlm_on);
     } else if (!strcmp(l, "MODEL OFF") || (sscanf(l, "MODEL %d", &a) == 1 && a >= 0 && a < 64)) { elrs_model = l[6] == 'O' ? 255 : a; setting_store(8, elrs_model);
     } else if (!strncmp(l, "CRSF", 4)) { a = 0; sscanf(l + 4, "%d", &a); if (seed < 0) Serial.printf("ERR not bound\n"); else if (otaver == 3) Serial.printf("ERR only with VER 4\n"); else crsf_run(constrain(a, 0, 3600));
     } else if (!strcmp(l, "BOOT")) { Serial.printf("OK flash mode\n"); Serial.flush(); delay(50); ESP.rebootIntoUartDownloadMode();
@@ -253,7 +259,7 @@ void loop() {
     } else if (reply_command(l)) {
     } else if (!strncmp(l, "RUN", 3)) {
         sscanf(l + 3, "%d %d", &a, &b); if (seed < 0) Serial.printf("ERR not bound\n"); else { Serial.printf("listening for %d s\n", a = constrain(a, 1, 300)); Serial.flush(); radio();
-            if (sampling()) { if (otaver == 3) T.mode = 0; if (T.mode == 2) a = min(a, 60); radio(); reply_begin(); radio(); follow(a, b); if (T.mode) reply_report(); if (T.mode == 2) T.mode = 0; } }
+            if (sampling()) { if (otaver == 3) T.mode = 0; if (T.mode == 2) a = min(a, 60); radio(); reply_begin(); D.demo = true; radio(); follow(a, b); if (T.mode) reply_report(); if (T.mode == 2) T.mode = 0; } }
     } else if (sscanf(l, "G %d %d", &a, &b) == 2 && a >= 0 && a <= 6 && b >= 0 && b <= 7) { g_rf = a; g_vga = b; Serial.printf("OK gain\n"); }
-    else Serial.printf("%s | BIND <binding phrase>, UID <12 hex>, BIND -, RUN [seconds] [threshold], DIAG [seconds] [threshold] [channel], VER 3|4, OFS lo hi, BOOT, CRSF [seconds], CRSF ON|OFF, MODEL n|OFF, G rf vga\n", seed >= 0 ? "bound" : "not bound");
+    else Serial.printf("%s | BIND <binding phrase>, UID <12 hex>, BIND -, RUN [seconds] [threshold], DIAG [seconds] [threshold] [channel], VER 3|4, OFS lo hi, BOOT, CRSF [seconds], CRSF ON|OFF, TLM ON|OFF, MODEL n|OFF, G rf vga\n", seed >= 0 ? "bound" : "not bound");
 }
