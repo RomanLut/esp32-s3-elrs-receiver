@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// CRSF output for a flight controller, 420000 baud on the TX pin (GPIO1), from the power-on when bound.
+// The link is followed with interrupts off, so frames go straight into the UART's 128-byte buffer: 26 bytes per control packet, 14 for the link statistics.
+// Channels go out with every control packet that counts (rcout.h) and stop when packets stop: that is the failsafe. The link statistics go on with 0 %.
+// Telemetry from the flight controller is not used, and nothing is transmitted.
+#pragma once
+#include "rcout.h"
+#define CRSF_BAUD 420000
+enum { CRSF_LOST = 500, CRSF_QUIET = 500000, CRSF_SEARCH = 20000000 };      // slots without a packet until the link is searched again; us until 0 %; us
+static struct {
+    bool on, stop, sure, known, hybrid; uint8_t power; int thr, lock_n; uint16_t chan[CHANNELS]; gate_t gate; link_info_t link;
+    int64_t base, now, link_us, lost_us, rc_us, first_us; int stop_at, stops; unsigned frames, links, full, locks, gaps; uint32_t gap_max;
+} C;
+static bool crsf_put(const uint8_t *f, int n) {
+    if ((int)((USS(0) >> USTXC) & 0xff) + n > 126) { C.full++; return false; }
+    while (n--) USF(0) = *f++;
+    return true;
+}
+// Three lines "STOP" in a row and nothing between them, at 420000 baud, lead back to the commands. Once could also be part of a CRSF frame.
+static void crsf_hear(uint8_t b) {
+    if (!C.stop_at && (b == '\n' || b == '\r')) return;
+    if (b == "STOP\n"[C.stop_at]) { if (++C.stop_at == 5) { C.stop_at = 0; if (++C.stops == 3) C.stop = true; } }
+    else { C.stops = 0; C.stop_at = b == 'S'; }
+}
+// Every slot, and between two attempts to find the link.
+static void crsf_tick(int64_t us) {
+    C.now = C.base + us; for (int n = USS(0) & 0xff; n > 0; n--) crsf_hear((uint8_t)USF(0));
+    if (!C.frames || C.now - C.link_us < 100000) return;
+    C.link_us = C.now; link_info_t l = C.link; if (C.now - C.rc_us > CRSF_QUIET) l.lq = 0;       // no channels: no link, whatever else still arrives
+    uint8_t f[32]; C.links += crsf_put(f, frame_link(&l, f));
+}
+// A new lock may be the wrong place in the hop sequence or a transmitter with other settings: nothing goes out before a SYNC packet confirms it.
+static void crsf_lock(int n) { C.sure = C.known = false; C.lock_n = n; memset(&C.gate, 0, sizeof C.gate); C.gate.last = n; C.gate.asked = n - 1000; C.locks++; }
+// A good packet of slot n, already counted by note(). False: a SYNC packet says that this is the wrong place in the hop sequence.
+static bool crsf_packet(const uint8_t *p, int n, int idx) {
+    if ((p[0] & 3) == 2) {
+        if (p[5] != uid4 || ((p[6] ^ uid5) & 0xc0)) return true;
+        if (p[1] != idx || p[2] != (n & 255)) return false;
+        if (H.matched && H.sync_slot == n) { C.hybrid = p[4] & 1; C.sure = C.known = true; }          // record_frame() has also checked the rate and the protocol
+    }
+    const int win = n - C.lock_n >= 63 ? 64 : n - C.lock_n + 1, want = win - (H.denom > 1 ? win / H.denom : 0);
+    const uint64_t got = H.valid & (win == 64 ? ~0ull : (1ull << win) - 1); const int lq = want > 0 ? 100 * __builtin_popcountll(got) / want : 0;
+    C.link = (link_info_t){H.rssi < 0 ? H.rssi : -1, lq > 100 ? 100 : lq, 0, rp->code, C.power};      // the signal-to-noise ratio is not measured: 0
+    if (!gate_packet(&C.gate, n, false, p) || !C.known || !H.matched || ((H.model ^ elrs_model) & 63)) return true;      // the SYNC packet tells how switches are packed, and the model (MODEL)
+    const int power = channels_unpack(p, (uint8_t)n, C.hybrid, C.chan); if (power >= 0) C.power = C.link.power = (uint8_t)power;
+    uint8_t f[32]; if (!crsf_put(f, frame_channels(C.chan, &C.link, f))) return true;
+    if (!C.frames++) C.first_us = C.now; else { const uint32_t d = (uint32_t)((C.now - C.rc_us) / 1000); if (d > C.gap_max) C.gap_max = d; C.gaps += d > 100; }
+    C.rc_us = C.now; return true;
+}

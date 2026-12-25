@@ -24,7 +24,8 @@ static void diag(int seconds, int thr, int ch) {
     const int s4 = (((int)uid4 << 8 | uid5) ^ 0x0400) & 0x3fff, s3 = (((int)uid4 << 8 | uid5) ^ 3) & 0x3fff;
     for (int i = 0; i < nh; i++) {
         const int t = h[i].p[0] & 3, x4 = h[i].init ^ s4, x3 = h[i].init ^ s3;
-        const char *who = (t == 2 ? x4 == 0 : (x4 & 0x3f00) == 0) ? "ours, 4.x" : (t == 0 ? (x3 & 0xff) == 0 && x3 >> 8 <= 4 : x3 == 0) ? "ours, 3.x" : "other key";
+        const bool v4 = t == 2 ? x4 == 0 : (x4 & 0x3f00) == 0, v3 = t == 0 ? (x3 & 0xff) == 0 && x3 >> 8 <= 4 : x3 == 0;       // both: slot 3 of 4.x looks like the last slot of a hop of 3.x
+        const char *who = v4 && v3 ? "ours, 4.x or 3.x" : v4 ? "ours, 4.x" : v3 ? "ours, 3.x" : "other key";
         Serial.printf("%s type=%d %s cfo16=%d parity=%d%% init=%04x x4=%04x x3=%04x data=", h[i].mirror ? "mirrored" : "normal  ", t, who, h[i].cfo16, h[i].par, h[i].init, x4, x3);
         for (int k = 0; k < 8; k++) Serial.printf("%02x", h[i].p[k]);
         Serial.printf("\n");
