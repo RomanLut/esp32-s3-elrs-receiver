@@ -16,13 +16,15 @@ extern "C" { void NmiTimSetFunc(void (*)(void)); void set_txdc_pbus(int gain, in
 #define KMASK 0x3FFu
 #define SCALE 0x3FC00u
 #define GATE 0x40000u
-static const uint8_t APWR = 191;                  // the weakest value; not a command
-static const int KC = 16, UPD = 128, MAX_ON_US = 3390;    // synthesizer 1.25 MHz below the channel; 128 steps per symbol, 1280/13 cycles each
+// Power: 64 gives as much as the chip's own Wi-Fi frames at their highest setting, by its data sheet about 20 dBm = 100 mW; lower values give no more. 8 dB less for each 32 more:
+// 96 about 12 dBm, 191 about -12 dBm. Compared with an RTL8822BU as receiver, not measured with a power meter. Not a command.
+static const uint8_t APWR = 64, APWR_READS = 0xff;        // and what the register reads then
+static const int UPD = 128, MAX_ON_US = 3390;    // 128 steps per symbol, 1280/13 cycles each; 256 are not cleaner
 static const int PATH_CYC = 32 * 160;             // the path is switched on this long before the first chirp
 #define WM(a, v) do { WR(a, v); __asm__ volatile("memw" ::: "memory"); } while (0)
-static uint8_t kup[UPD], kdn[UPD], plan[43];
+static uint16_t kup[UPD], kdn[UPD]; static uint8_t plan[43];
 static history_t H; static int8_t dc[2]; static uint8_t uid4, uid5;
-static struct { int mode, shift; bool rf_next; unsigned planned, refused, res[8]; int late; unsigned slow; uint32_t on, on_max, tune_max, back_max, plan_max; int spare; unsigned wd, was14, scale_moved; uint32_t scale_max; bool mark; } T;
+static struct { int mode, shift; bool rf_next; unsigned planned, refused, res[8]; int late; unsigned slow; uint32_t on, on_max, tune_max, plan_max; int spare; unsigned wd, was14, scale_moved; uint32_t scale_max; bool mark; } T;
 unsigned elrs_crc14(const uint8_t *d, int n, unsigned crc) {
     for (int i = 0; i < n; i++) { crc ^= (unsigned)d[i] << 6; for (int b = 0; b < 8; b++) crc = crc & 0x2000 ? (crc << 1) ^ 0x2E57 : crc << 1; crc &= 0x3fff; }
     return crc;
@@ -55,14 +57,15 @@ static void IRAM_ATTR path_off() {
     WM(TONE1, sv.t1); WM(TONE2, sv.t2); WM(TONE3, sv.t3); WM(RX_CTRL, sv.rx); WM(PBUS_CMD, sv.pbc & ~2u);
 }
 static int IRAM_ATTR ana_rd(int reg) { return ((int (*)(int, int, int))0x40007268u)(98, 1, reg) & 0xff; }       // synthesizer registers
-static int IRAM_ATTR scale_rd() { return ((int (*)(int, int, int))0x40007268u)(0x77, 0, 9) & 0xff; }         // where the ROM call puts APWR; 191 reads as 0x80
-static bool IRAM_ATTR scale_set() {               // weakest setting, written and read back before every reply
-    const uint32_t c = cyc(); T.scale_moved += scale_rd() != 0x80; ((uint8_t (*)(uint8_t))0x4000678Cu)(APWR); const bool ok = scale_rd() == 0x80;
+static int IRAM_ATTR scale_rd() { return ((int (*)(int, int, int))0x40007268u)(0x77, 0, 9) & 0xff; }         // where the ROM call puts APWR
+static bool IRAM_ATTR scale_set() {               // written and read back before every reply
+    const uint32_t c = cyc(); T.scale_moved += scale_rd() != APWR_READS; ((uint8_t (*)(uint8_t))0x4000678Cu)(APWR); const bool ok = scale_rd() == APWR_READS;
     const uint32_t d = cyc() - c; if (d > T.scale_max) T.scale_max = d; return ok;
 }
 static bool IRAM_ATTR pll_ok() { return (ana_rd(7) & 0xD8) == 0xC0; }
 // Bit 7 is the one libphy's wait_rfpll_cal_end() waits for. Bits 3 and 4 were set at 2100-2300 MHz, below the range (TXPLL); they were not set at 2700-2900.
-static void tune_tx(int ch) { set_rf_freq_offset(chip6_phy_init_ctrl[1], 2400 + ch, 410 - 1280 + 142); }     // 1.25 MHz below, 0.139 correction
+// The synthesizer stays in the middle of the channel, as for receiving. So what leaks of its carrier and the mirrored signal fall into the channel too, and no tuning is needed after
+// a reply: the first packet after it would come while the frequency still settles. No correction of the frequency either: the reply is then 14 kHz off the transmitter's own.
 static inline bool ours(int slot) { return T.mode && H.denom >= 2 && !(slot & (H.denom - 1)); }
 // Choose and encode the reply for `slot`: link statistics or a piece of telemetry (downlink.h).
 static bool reply_plan(int slot, int64_t now) {
@@ -74,7 +77,7 @@ static bool reply_plan(int slot, int64_t now) {
 static void IRAM_ATTR play(uint32_t dl, uint32_t off) {
     uint32_t rem = 0; int w = 0;
     for (int n = 0; n < 43; n++) {
-        const unsigned c = plan[n], len = c == 65 ? UPD / 4 : UPD, at = c >= 64 ? 0 : 2 * c; const uint8_t *k = c >= 64 ? kdn : kup;
+        const unsigned c = plan[n], len = c == 65 ? UPD / 4 : UPD, at = c >= 64 ? 0 : 2 * c; const uint16_t *k = c >= 64 ? kdn : kup;
         for (unsigned j = 0; j < len; j++) {
             const uint32_t v = k[(j + at) & (UPD - 1)]; int l; while ((l = (int32_t)(cyc() - dl)) < 0) {}
             WM(TONE1, tone_word | v); if (l > w) w = l;
@@ -88,17 +91,17 @@ static void reply_begin() {                       // once per run, interrupts st
     const int m = T.mode, s = T.shift; const bool k = T.mark; memset(&T, 0, sizeof T); memset(&D, 0, sizeof D); dl_link(); T.mode = m; T.shift = s; T.mark = k; T.spare = 1 << 30; memset(&H, 0, sizeof H); H.model = 255; H.sync_slot = H.rc_slot = H.last_slot = -1; rp = &elrs_rates[0];
     float eu = 0, ed = 0;                         // rounding error carried on, so the phase stays right
     for (int j = 0; j < UPD; j++) {
-        const float f = (L_mirror ? -10.4f : 10.4f) * ((j + .5f) / UPD - .5f), xu = KC + f + eu, xd = KC - f + ed; const int ku = (int)floorf(xu + .5f), kd = (int)floorf(xd + .5f);
-        eu = xu - ku; ed = xd - kd; kup[j] = ku; kdn[j] = kd;
+        const float f = (L_mirror ? -10.4f : 10.4f) * ((j + .5f) / UPD - .5f), xu = f + eu, xd = ed - f; const int ku = (int)floorf(xu + .5f), kd = (int)floorf(xd + .5f);
+        eu = xu - ku; ed = xd - kd; kup[j] = ku & KMASK; kdn[j] = kd & KMASK;
     }
-    NmiTimSetFunc(wd_isr); set_txdc_pbus(0, dc, 0); dc[0] -= 9; dc[1] -= 11;       // the library's balance for gain 0 and this board's measured correction
-    memset(plan, 0, sizeof plan); tone_word = RD(TONE1) & ~(KMASK | SCALE | GATE); const uint32_t ps = xt_rsil(15); play(cyc() + 3000, tone_word | KC); xt_wsr_ps(ps); tone_word = 0; T.late = 0; T.slow = 0;     // silent pass: loads the code
+    NmiTimSetFunc(wd_isr); set_txdc_pbus(0, dc, 0);       // the library's own balance for gain 0, made at every start. Best as it is: 9 and 11 beside it the carrier was as strong as the signal
+    memset(plan, 0, sizeof plan); tone_word = RD(TONE1) & ~(KMASK | SCALE | GATE); const uint32_t ps = xt_rsil(15); play(cyc() + 3000, tone_word); xt_wsr_ps(ps); tone_word = 0; T.late = 0; T.slow = 0;     // silent pass: loads the code
 }
 // res: 0 sent (or would have been), 1 too late, 2 PLL not ready, 3 path or gain not right, 4 carrier-off timer fired
 static void IRAM_ATTR turnaround(uint32_t launch, int ch) {
-    const uint32_t t0 = cyc(); tune_tx(ch); const uint32_t d = cyc() - t0; if (d > T.tune_max) T.tune_max = d;
-    const bool rf = T.mode == 2, weak = scale_set(); int r = 0; const int32_t left = (int32_t)(launch - PATH_CYC - cyc()); if (left < T.spare) T.spare = left;
-    if (!weak) r = 3; else if (!pll_ok()) r = 2; else if (left < 160 || left > 320000) r = 1;
+    const uint32_t t0 = cyc(); hop(ch); const uint32_t d = cyc() - t0; if (d > T.tune_max) T.tune_max = d;
+    const bool rf = T.mode == 2, set = scale_set(); int r = 0; const int32_t left = (int32_t)(launch - PATH_CYC - cyc()); if (left < T.spare) T.spare = left;
+    if (!set) r = 3; else if (!pll_ok()) r = 2; else if (left < 160 || left > 320000) r = 1;
     else {
         path_save(); if (sv.p0) T.was14++;
         const uint32_t base = RD(TONE1) & ~(KMASK | SCALE | GATE);
@@ -106,16 +109,16 @@ static void IRAM_ATTR turnaround(uint32_t launch, int ch) {
         tone_word = base | (rf ? GATE : 0); wd_start(3600); const uint32_t on = cyc();
         if (rf && !path_on()) r = 3;
         if ((int32_t)(launch - cyc()) < 0) r = 1;
-        if (!r) play(launch, base | KC);
+        if (!r) play(launch, base);
         tone_word = 0; gate_off(); if (rf) path_off();
         T.on = (cyc() - on) / 160; if (T.on > T.on_max) T.on_max = T.on;
         wd_stop(); if (wd_fired) { T.wd += wd_fired; r = 4; }
     }
-    T.res[r]++; const uint32_t t1 = cyc(); hop(ch); const uint32_t b = cyc() - t1; if (b > T.back_max) T.back_max = b;
+    T.res[r]++;
 }
 static void reply_report() {
-    Serial.printf("TX mode=%d ratio=1:%u planned=%u refused=%u | done=%u late=%u pll=%u path=%u timer=%u | pieces=%u confirmed=%u messages=%u restarts=%u uplink=%u | us on<=%u tune<=%u back<=%u plan<=%u spare>=%d, steps late<=%d cycles (over 1 us: %u), was14=%u, power setting moved=%u (%u us), dc=%d,%d sync=%u reject=%u rssi=%d snr=%d/4\n",
-        T.mode, H.denom, T.planned, T.refused, T.res[0], T.res[1], T.res[2], T.res[3], T.res[4], D.pieces, D.acks, D.messages, D.restarts, H.ul_count, T.on_max, T.tune_max / 160, T.back_max / 160, T.plan_max / 160, T.spare == 1 << 30 ? 0 : T.spare / 160, T.late, T.slow, T.was14, T.scale_moved, T.scale_max / 160, dc[0], dc[1], H.match_count, H.rejected_sync, H.rssi, H.snr_q4);
+    Serial.printf("TX mode=%d ratio=1:%u planned=%u refused=%u | done=%u late=%u pll=%u path=%u timer=%u | pieces=%u confirmed=%u messages=%u restarts=%u uplink=%u | us on<=%u tune<=%u plan<=%u spare>=%d, steps late<=%d cycles (over 1 us: %u), was14=%u, power setting moved=%u (%u us), dc=%d,%d sync=%u reject=%u rssi=%d snr=%d/4\n",
+        T.mode, H.denom, T.planned, T.refused, T.res[0], T.res[1], T.res[2], T.res[3], T.res[4], D.pieces, D.acks, D.messages, D.restarts, H.ul_count, T.on_max, T.tune_max / 160, T.plan_max / 160, T.spare == 1 << 30 ? 0 : T.spare / 160, T.late, T.slow, T.was14, T.scale_moved, T.scale_max / 160, dc[0], dc[1], H.match_count, H.rejected_sync, H.rssi, H.snr_q4);
 }
 static bool reply_command(const char *l) {
     int v;

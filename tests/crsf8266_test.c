@@ -19,11 +19,11 @@ static uint8_t out[64], in_q[256], uid4 = 0x12, uid5 = 0x35; static int out_n, t
 #define CHECK(x) do { if (!(x)) { bad++; printf("FAILED  line %d: %s\n", __LINE__, #x); } } while (0)
 static bool frame(int type) { return out_n >= 4 && out[0] == 0xC8 && out[1] == out_n - 2 && out[2] == type && crsf_crc8(out + 2, out_n - 3) == out[out_n - 1]; }
 static int chan(int k) { const int bit = 11 * k; uint32_t v = 0; for (int i = 0; i < 3; i++) v |= (uint32_t)out[3 + bit / 8 + i] << 8 * i; return (int)(v >> bit % 8) & 2047; }
-static int hop = 7; static bool right;
+static int hop = 7; static bool right, fixed;                                // fixed: the packet needed error correction
 // As note() and follow() do with a good packet. True: a channel frame came out.
 static bool send(uint8_t *p, int n) {
     const unsigned c = elrs_crc14((uint8_t[]){p[0] & 3, p[1], p[2], p[3], p[4], p[5], p[6]}, 7, seed ^ ((p[0] & 3) == 2 ? 0 : n & 255)); p[0] = (uint8_t)((p[0] & 3) | (c >> 8) << 2); p[7] = (uint8_t)c;
-    C.now = n * 4000ll; out_n = 0; record_frame(&H, p, n, C.now, seed, uid4, uid5, hop, -60, 20, 0); right = crsf_packet(p, n, hop); return frame(0x16);
+    C.now = n * 4000ll; out_n = 0; if (fixed) record_doubtful(&H, n); else record_frame(&H, p, n, C.now, seed, uid4, uid5, hop, -60, 20, 0); right = crsf_packet(p, n, hop, fixed); return frame(0x16);
 }
 static bool rc(int n, int a, int b, int c, int d, int sw) {
     uint8_t p[8] = {0}; const uint64_t v = (uint64_t)a | (uint64_t)b << 10 | (uint64_t)c << 20 | (uint64_t)d << 30; for (int i = 0; i < 5; i++) p[1 + i] = (uint8_t)(v >> 8 * i);
@@ -50,6 +50,8 @@ int main(void) {
     CHECK(!rc(125, 512, 1023, 0, 512, 128)); CHECK(rc(126, 512, 1023, 0, 512, 128) && chan(4) == 1792);
     // an arm switch seen once, then no control packets for half a second, then SYNC: one packet is not enough
     running(200); CHECK(centre(201)); CHECK(!rc(202, 512, 512, 0, 512, 128)); sync(330, hop, 27, RATIO4, OFF); CHECK(!rc(331, 512, 512, 0, 512, 128)); CHECK(rc(333, 512, 512, 0, 512, 128) && chan(4) == 1792);
+    // a wrong or foreign SYNC packet in a running link: the output goes on
+    running(350); CHECK(centre(351)); { uint8_t p[8] = {2, 99, 17, 4, 0, 0x99, 0x77, 0}; send(p, 353); CHECK(right && H.matched && C.known && H.rejected_sync); } CHECK(centre(354));
     // a new lock: silent until its own SYNC packet, then the new way of packing switches
     running(400); CHECK(centre(401)); relock(20); for (n = 21; n < 40; n++) if (n & 3) CHECK(!centre(n)); sync(41, hop, 27, RATIO4 | 1, OFF); CHECK(C.known && C.hybrid); CHECK(centre(42));
     // Model Match
@@ -63,6 +65,19 @@ int main(void) {
     for (n = 901; n < 1100; n += 8) { sync(n, hop, 27, RATIO4, OFF); CHECK(!frame(0x16)); } out_n = 0; crsf_tick(C.now + 200000); CHECK(frame(0x14) && out[5] == 0);
     // after a gap the first packet does not count
     CHECK(!centre(1300)); CHECK(centre(1301));
+    // repaired packets: small stick movements only; no switches, no arm switch, no jump, not as the first after a gap, not as agreement for a jump; SYNC without effect
+    running(1400); CHECK(centre(1401)); fixed = true; CHECK(rc(1402, 540, 512, 0, 512, 0) && chan(0) > 992); CHECK(!rc(1403, 900, 512, 0, 512, 0) && !rc(1404, 900, 512, 0, 512, 0));
+    fixed = false; CHECK(centre(1405)); fixed = true; { const uint16_t a = C.chan[5], b = C.chan[7]; CHECK(rc(1407, 512, 512, 0, 512, 63) && C.chan[5] == a && C.chan[7] == b); } CHECK(!rc(1409, 512, 512, 0, 512, 128) && C.chan[4] == 191 && !H.armed);
+    { const unsigned d = H.denom; sync(1410, hop + 1, 27, 0, 5); CHECK(right && H.denom == d && H.model == 255 && H.matched && C.known); } CHECK(!centre(1430));
+    fixed = false; (void)centre(1431); CHECK(centre(1433)); fixed = true; CHECK(centre(1434) && C.link.lq > 0); fixed = false;
+    // the arm switch from before a loss must not come back: disarmed packets before SYNC, then a repaired one as the first after it
+    running(1500); for (n = 1501; n < 1512; n++) if (n & 3) (void)rc(n, 512, 512, 0, 512, 128); CHECK(C.chan[4] == 1792);
+    relock(20); CHECK(!centre(21) && !centre(22)); sync(23, hop, 27, RATIO4, OFF); fixed = true; CHECK(!centre(25)); fixed = false; CHECK(centre(26) && chan(4) == 191); fixed = true; CHECK(centre(27) && chan(4) == 191); fixed = false;
+    // repaired packets of other kinds are no sticks, and SYNC or data packets alone do not keep the way open for repaired ones
+    running(1600); CHECK(centre(1601)); for (int k = 1; k < 4; k++) { uint8_t p[8] = {0}; const uint64_t v = 512ull | 512ull << 10 | 512ull << 30; for (int i = 0; i < 5; i++) p[1 + i] = (uint8_t)(v >> 8 * i); p[0] = (uint8_t)k; fixed = true; CHECK(!send(p, 1601 + k)); fixed = false; }
+    running(1700); CHECK(centre(1701)); sync(1703, hop, 27, RATIO4, OFF); sync(1706, hop, 27, RATIO4, OFF); fixed = true; CHECK(!centre(1707)); fixed = false; CHECK(centre(1709));
+    // STOP does nothing while armed
+    running(1800); for (n = 1801; n < 1812; n++) if (n & 3) (void)rc(n, 512, 512, 0, 512, 128); hear("STOP\nSTOP\nSTOP\n", 15); CHECK(!C.stop); for (; n < 1824; n++) if (n & 3) (void)centre(n); hear("STOP\nSTOP\nSTOP\n", 15); CHECK(C.stop); running(1300); CHECK(centre(1301));
     // full buffer: whole frame dropped and not counted
     { const unsigned f = C.frames; const int64_t t = C.rc_us; tx_used = 110; CHECK(!centre(1302) && !out_n && C.full == 1 && C.frames == f && C.rc_us == t); tx_used = 0; }
     // STOP three times without anything between; not once inside a good CRSF frame (GPS)

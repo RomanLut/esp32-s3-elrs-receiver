@@ -255,15 +255,23 @@ reports an error if it is off.
 transmitter's first SYNC packet, nor when packets stop (that is the failsafe); the link statistics then say 0 %. The signal strength is
 a rough estimate, the signal-to-noise ratio is not measured (0).
 
-**Telemetry to the radio** is on as delivered: **the chip then transmits** in the telemetry slots of its own transmitter, at the weakest setting. Connect the TX pin of the
+**Telemetry to the radio** is on as delivered: **the chip then transmits** in the telemetry slots of its own transmitter, with about 100 mW: its 3.3 V supply has to stand those short bursts. Connect the TX pin of the
 flight controller's UART to the RX pin (GPIO3), 3.3 V. The newest CRSF frame of every type goes to the radio, about 300 bytes per second at telemetry ratio 1:4 and
 half of that at 1:8. `TLM OFF` turns it off (stored), then the chip only listens; `TLM ON` turns it on again. Settings and messages from the radio's Lua script do
-not reach the flight controller. The spectrum has not been measured, and the correction that keeps the carrier leak low is from another board.
+not reach the flight controller. Its harmonics have not been measured, and the correction that keeps the carrier leak low is from another board.
 To get the commands back, send `?` within 1.5 seconds after power-on (921600 baud), or three lines `STOP` at 420000 baud while it runs. `CRSF 20` puts it out for 20 seconds and prints
 a summary, `CRSF OFF` and `CRSF ON` set whether it starts at power-on (stored).
 If the radio uses Model Match, set the same receiver number with `MODEL 5` (0 to 63, stored; `MODEL OFF`: Model Match is off in the radio); with another number no channels come out. `python3 tools/crsf.py PORT` shows the channels on a computer. With `--telemetry` it also sends made-up values,
 as a flight controller would.
-`firmware-esp8266/platformio.ini` builds for the ESP-01S (1 MB flash): `pio run`.
+`firmware-esp8266/platformio.ini` builds for the ESP-01S (1 MB flash): `pio run -e esp01s`; `esp01s_bench` adds commands for tests.
+
+**Range of the ESP8266.** The gain follows the distance. Damaged packets are repaired with the redundancy that ELRS sends, and a second try weighs all values of each symbol. A
+packet that the redundancy does not confirm only moves the sticks, close to where they were, never switches or the arm switch. A lost link is looked for at its old place in
+the hop sequence. The weakest usable signal is about -102 dBm (+-3), a few dB behind a receiver with a LoRa chip. On 1198 packets recorded at the edge of the range 83 % could be decoded.
+Not tested: a real flight controller, failsafe in flight, telemetry ratio 1:2 on the air.
+
+**Update over the serial port**: `python3 tools/update.py PORT firmware.bin`, without the boot button. Keep the power on until it says that it is done: a power
+failure while the new version is copied into place leaves a chip that needs the boot button and a serial flash.
 
 ## Serial port and settings (ESP32-S3)
 

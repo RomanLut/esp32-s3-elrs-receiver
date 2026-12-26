@@ -8,6 +8,11 @@ chip() { gcc -O2 -Wall -Wno-unused-function -Wno-unused-variable "$@" -o "$out/c
 chip -DCHIP_8266 -I../firmware-esp8266 chips_test.c
 chip -I../firmware-esp8266 crsf8266_test.c
 chip -I../firmware-esp8266 downlink8266_test.c
+chip -I../firmware-esp8266 agc8266_test.c
+chip -I../firmware-esp8266 drift8266_test.c      # a crystal that warms up, packets that come early and late
+chip -I../firmware-esp8266 doubt8266_test.c      # wrong packets with a right checksum
+chip -I../firmware-esp8266 weak8266_test.c       # at the edge of the range
+chip -I../firmware-esp8266 seek8266_test.c       # how weak a lost link is found again
 chip -DCHIP_C3 -I../firmware-c3/main/targets/esp32c3 chips_test.c
 chip -finstrument-functions -I../firmware-c3/main/targets/esp32c3 c3_run_test.c      # its receiver loop with a made-up radio, 15 s
 chip -I../firmware-classic/main/elrs -I../firmware-classic/main/targets/esp32 chips_test.c ../firmware-classic/main/elrs/elrs_lora.c

@@ -70,8 +70,10 @@ static void record_frame(history_t *h, const uint8_t p[8], int32_t slot, int64_t
     if (slot < 0 || (h->valid && slot <= h->last_slot) ||
         !frame_crc(p,base ^ (type == 2 ? 0 : (slot&255)))) return;
     if (type == 2) {
+        // Not from our transmitter: a wrong or foreign packet. Without this one of them stopped the output until the next SYNC packet, 5 s or more.
+        if (p[5] != uid4 || ((p[6] ^ uid5) & 0xc0)) { h->rejected_sync++; return; }
         h->matched = p[1] == expected_index && p[2] == (slot & 255) && p[3] == rp->code &&
-                     (p[4] & 0x70) == 0 && p[5] == uid4 && ((p[6] ^ uid5) & 0xc0) == 0;   // no Gemini, normal protocol
+                     (p[4] & 0x70) == 0;   // no Gemini, normal protocol
         if (!h->matched) { h->rejected_sync++; return; }
         const unsigned code = (p[4] >> 1) & 7;
         h->denom = code ? 256u >> code : 0;
@@ -94,6 +96,11 @@ static void record_frame(history_t *h, const uint8_t p[8], int32_t slot, int64_t
     h->dl_ack_valid = true;
 }
 
+// A packet that the redundancy did not confirm: only counted for the link quality. Its acknowledge bit, arm switch and SYNC settings are not trusted.
+static void record_doubtful(history_t *h, int32_t slot) {
+    if (slot < 0 || (h->valid && slot <= h->last_slot)) return;
+    const int advance = slot - h->last_slot; h->valid = (advance >= 64 ? 0 : h->valid << advance) | 1; h->last_slot = slot;
+}
 // Normal mode, 250 Hz, 1:64, one radio. No payload, no transport ACK.
 // Count received uplinks in the previous 63 slots, including missed captures.
 static bool prepare_stats(const history_t *h, int32_t slot, int64_t launch,
@@ -107,7 +114,7 @@ static bool prepare_stats(const history_t *h, int32_t slot, int64_t launch,
         h->sync_slot > h->last_slot || h->rc_slot < 0 ||
         !h->denom || (slot & (h->denom - 1)) || launch <= h->rc_time || launch - h->rc_time > 32000 ||
         launch < h->sync_time || launch - h->sync_time > 60000000 ||
-        slot - h->rc_slot > 8 || h->rssi < -127 || h->rssi > -25 ||
+        slot - h->rc_slot > 8 || h->rssi < -127 || h->rssi > -1 ||                // beside the radio it is -14: agc.h
         h->snr_q4 < -127 || h->snr_q4 > 127) return false;
     int count = 64 - (slot - h->last_slot);
     unsigned good = __builtin_popcountll(h->valid & ((UINT64_C(1) << count)-1));
@@ -116,7 +123,7 @@ static bool prepare_stats(const history_t *h, int32_t slot, int64_t launch,
     pkt[1] = (h->ul_confirm ? 128 : 0) | STATS_INDEX;
     pkt[2] = -h->rssi;
     pkt[3] = h->model == elrs_model ? 128 : 0;        // the radio warns on a mismatch, as with a real receiver
-    const unsigned expected = 64 - 64/h->denom;       // uplink packets among the last 64 slots
+    const unsigned expected = 63 - 64/h->denom;       // uplink packets among the last 64 slots; the one before this reply is not decoded yet
     pkt[4] = good >= expected ? 100 : (100*good + expected/2)/expected;
     pkt[5] = (uint8_t)h->snr_q4;
     uint16_t crc = elrs_crc14(pkt,7,base ^ (slot & 255));

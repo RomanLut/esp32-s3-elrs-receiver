@@ -41,7 +41,8 @@ static bool gate_near(const uint8_t *p, const uint8_t *q) {
 }
 static bool gate_packet(gate_t *g, int32_t slot, bool repaired, const uint8_t *p) {        // slot: number of this good packet
     const bool near = slot - g->last <= GATE_GAP;
-    if (repaired) { const bool ok = near && g->open && g->have && gate_near(p, g->p); g->far += !ok; return ok; }
+    // (not in ../firmware-c3) only a packet with sticks, and only soon after a good one with sticks: SYNC and data packets keep `last` going without them
+    if (repaired) { const bool ok = near && (p[0] & 3) == 0 && slot - g->asked <= GATE_GAP && g->open && g->have && gate_near(p, g->p); g->far += !ok; return ok; }
     g->last = slot; g->open = near; g->opened += !near;
     if ((p[0] & 3) != 0) return false;                             // no sticks in it
     const bool same = g->have && gate_near(p, g->p), again = near && slot - g->asked <= GATE_GAP && gate_near(p, g->wait);
