@@ -23,11 +23,20 @@ static void radio_message(void) {
     if (n < 8 || n > 64 || kind < 0 || kind > 3 || make(want, kind, number, n - 4) != n || memcmp(want, R.data, (size_t)n) || number <= R.last[kind]) { R.broken++; return; }
     R.last[kind] = number; R.messages++;
 }
+static void radio_takes(int piece, const uint8_t *from, int room);
 static void radio_hears(const uint8_t *p, int slot) {
     const unsigned c = elrs_crc14((uint8_t[]){p[0] & 3, p[1], p[2], p[3], p[4], p[5], p[6]}, 7, seed ^ (slot & 255)); CHECK((unsigned)((p[0] >> 2) << 8 | p[7]) == c);
     // A link report carries a piece too, with one byte (OTA_Packet4_s in OTA.h)
     const bool report = (p[0] & 3) == 0; const int piece = p[1] & 127, room = report ? 1 : 5; const uint8_t *from = report ? p + 6 : p + 2;
     if (report) { R.stats++; CHECK(p[2] == 60); } else CHECK((p[0] & 3) == 1);
+    radio_takes(piece, from, room);
+}
+// The same in the Full modes (OTA_Packet8_s): 10 bytes, or the link report and 6 bytes
+static void radio_hears_full(const uint8_t *p, int slot) {
+    CHECK(full_crc(p, 11, 0x5c3d ^ (slot & 255)) == (unsigned)(p[11] | p[12] << 8)); const bool report = (p[0] & 3) == 0; if (report) { R.stats++; CHECK(p[1] == 60); } else CHECK((p[0] & 3) == 1);
+    radio_takes(p[0] >> 3, report ? p + 5 : p + 1, report ? 6 : 10);
+}
+static void radio_takes(int piece, const uint8_t *from, int room) {
     if (R.done) return;
     bool take = false;
     if (piece == 0 && R.package > 1) take = R.done = true;
@@ -38,7 +47,7 @@ static void radio_hears(const uint8_t *p, int slot) {
     if (R.done) { radio_message(); R.package = 1; R.at = 0; R.done = false; memset(R.data, 0, sizeof R.data); }
 }
 static void hear(int n, int type, int ratio) {
-    uint8_t p[8] = {(uint8_t)type}; if (type == 2) { p[1] = 7; p[2] = (uint8_t)n; p[3] = 27; int code = 0; while ((256 >> code) != ratio) code++; p[4] = (uint8_t)(code << 1); p[5] = 0x12; p[6] = 0x35; } else p[6] = R.confirm ? 64 : 0;
+    uint8_t p[8] = {(uint8_t)type}; if (type == 2) { p[1] = 7; p[2] = (uint8_t)n; p[3] = (uint8_t)rp->code; int code = 0; while ((256 >> code) != ratio) code++; p[4] = (uint8_t)(code << 1); p[5] = 0x12; p[6] = 0x35; } else p[6] = R.confirm ? 64 : 0;
     const unsigned c = elrs_crc14(p, 7, seed ^ (type == 2 ? 0 : n & 255)); p[0] |= (uint8_t)((c >> 8) << 2); p[7] = (uint8_t)c; record_frame(&H, p, n, n * 4000ll, seed, 0x12, 0x35, 7, -60, 20, 0);
 }
 static void relock(int n) { H.valid = 0; H.last_slot = H.rc_slot = H.sync_slot = -1; H.rc_count = 0; H.matched = false; dl_link(); (void)n; }      // as follow()
@@ -47,13 +56,13 @@ static int number[4];
 static void controller(int kind, int size) { uint8_t f[64]; const int n = make(f, kind, ++number[kind], size); for (int i = 0; i < n; i++) dl_byte(f[i]); }
 // As follow() does it: the reply of a slot is planned before the packet of the slot before it is known.
 static void link_run(int from, int slots, int ratio, int lose_up, int lose_down, bool feed) {
-    static uint8_t pkt[8];
+    static uint8_t pkt[8], pkt13[13];
     for (int n = from; n < from + slots; n++) {
         if (feed && n % 25 == 0) controller(n / 25 % 4, (int[]){8, 15, 6, 58}[n / 25 % 4]);
         if (H.denom && !(n & (H.denom - 1))) continue;                         // our slot: already sent
         bool reply = false; const int s = n + 1;
-        if (H.denom && !(s & (H.denom - 1)) && prepare_stats(&H, s, n * 4000ll + 6000, seed, pkt)) { const int piece = dl_plan(&H, s, n * 4000ll); if (piece >= 0) dl_packet(pkt, piece, s, seed); reply = true; }
-        if (reply && !lose(lose_down)) { const bool c = R.confirm; radio_hears(pkt, s); const bool after = R.confirm; R.confirm = c; if (!lose(lose_up)) hear(n, n % 250 == 1 ? 2 : 0, ratio); R.confirm = after; }
+        if (H.denom && !(s & (H.denom - 1)) && prepare_stats(&H, s, n * 4000ll + 6000, seed, pkt)) { const int piece = dl_plan(&H, s, n * 4000ll); if (piece >= 0) dl_packet(pkt, piece, s, seed); reply = true; if (rp->nb == 13) full_from_short(pkt, piece >= 0 ? D.piece : NULL, s, 0x5c3d, pkt13); }
+        if (reply && !lose(lose_down)) { const bool c = R.confirm; if (rp->nb == 13) radio_hears_full(pkt13, s); else radio_hears(pkt, s); const bool after = R.confirm; R.confirm = c; if (!lose(lose_up)) hear(n, n % 250 == 1 ? 2 : 0, ratio); R.confirm = after; }
         else { if (!lose(lose_up)) hear(n, n % 250 == 1 ? 2 : 0, ratio); }
     }
 }
@@ -82,11 +91,12 @@ int main(void) {
     // a new lock in the middle of a message: it starts again at once with piece 1
     start(); link_run(1, 1000, 4, 0, 0, false); controller(3, 58); link_run(1001, 30, 4, 0, 0, false); CHECK(D.state > 2); relock(0); CHECK(!D.wait && !D.state && D.len); H.rc_slot = 1; H.dl_ack_valid = true; dl_plan(&H, 4, 0); CHECK(dl_plan(&H, 8, 4000) == 1);
     static const int way[][5] = {{4, 0, 0, 1000, 0}, {4, 10, 10, 800, 0}, {4, 40, 40, 100, 0}, {2, 0, 0, 1000, 0}, {2, 30, 30, 500, 0}, {8, 10, 10, 400, 0}, {16, 0, 0, 250, 0}, {16, 20, 20, 100, 0}, {4, 0, 0, 900, 1}, {2, 20, 20, 400, 1}};
-    for (unsigned w = 0; w < sizeof way / sizeof *way; w++) {
+    for (int rate = 0; rate < 3; rate += 2) for (unsigned w = 0; w < sizeof way / sizeof *way; w++) {      // 100 Hz Full too, with the packets of 250 Hz in time
+        rp = &elrs_rates[rate];
         const int ratio = way[w][0]; start(); srand(w + 1); int at = 1;
         for (int part = 0; part < 10; part++) { link_run(at, 6000, ratio, way[w][1], way[w][2], true); at += 6000; if (way[w][4]) { if (part & 1) relock(at); radio_reset(); } }      // 10 times 24 s; last column: the radio restarts, with and without a new lock
         const bool ok = !R.broken && (int)R.messages >= way[w][3] && R.stats; bad += !ok;
-        printf("%s  telemetry 1:%d, lost %d %% up, %d %% down%s: %u messages in 240 s, %u wrong, %u of %u pieces confirmed, %u restarts\n", ok ? "ok    " : "FAILED", ratio, way[w][1], way[w][2], way[w][4] ? ", radio restarts" : "", R.messages, R.broken, D.acks, D.pieces, D.restarts);
+        printf("%s  telemetry%s 1:%d, lost %d %% up, %d %% down%s: %u messages in 240 s, %u wrong, %u of %u pieces confirmed, %u restarts\n", ok ? "ok    " : "FAILED", rate ? ", Full," : "", ratio, way[w][1], way[w][2], way[w][4] ? ", radio restarts" : "", R.messages, R.broken, D.acks, D.pieces, D.restarts);
     }
     if (!bad) printf("ok      ESP8266 telemetry: frames from the flight controller, pieces, confirmation\n");
     return bad != 0;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ESP8266 telemetry replies at 250 Hz: LoRa chirps from the PHY's tone generator. The packet before a reply is recorded, the reply goes out at
+// ESP8266 telemetry replies: LoRa chirps from the PHY's tone generator. The packet before a reply is recorded, the reply goes out at
 // once, and that packet is decoded afterwards (as in ../firmware-c3). Radio path from ESP-AnalogRadio (kaboom748, GPL-3.0) and
 // ESP8266_2.4GHz_SSB_TRX (SP8ESA, MIT). See "Safety and law" in ../README.md.
 // In RUN: off at boot and again after every run, made-up values. In CRSF: telemetry of the flight controller, TLM OFF turns it off. TXON | TXDRY (everything but the radio) | TXOFF | TXSHIFT us | TXWDT (timer test, sends nothing)
@@ -19,13 +19,13 @@ extern "C" { void NmiTimSetFunc(void (*)(void)); void set_txdc_pbus(int gain, in
 // Power: 64 gives as much as the chip's own Wi-Fi frames at their highest setting, by its data sheet about 20 dBm = 100 mW; lower values give no more. 8 dB less for each 32 more:
 // 96 about 12 dBm, 191 about -12 dBm. Compared with an RTL8822BU as receiver, not measured with a power meter. Not a command.
 static const uint8_t APWR = 64, APWR_READS = 0xff;        // and what the register reads then
-static const int UPD = 128, MAX_ON_US = 3390;    // 128 steps per symbol, 1280/13 cycles each; 256 are not cleaner
+static int upd;                                   // steps per symbol, 1280/13 cycles each; twice as many are not cleaner
 static const int PATH_CYC = 32 * 160;             // the path is switched on this long before the first chirp
 #define WM(a, v) do { WR(a, v); __asm__ volatile("memw" ::: "memory"); } while (0)
-static uint16_t kup[UPD], kdn[UPD]; static uint8_t plan[43];
+static int8_t kup[512], kdn[512]; static uint16_t plan[64]; static int plan_n, plan_us; enum { DOWN = 1000, QUARTER };      // plan: values of up-chirps, or these; 34 to 61 symbols
 static history_t H; static int8_t dc[2]; static uint8_t uid4, uid5;
 static struct { int mode, shift; bool rf_next; unsigned planned, refused, res[8]; int late; unsigned slow; uint32_t on, on_max, tune_max, plan_max; int spare; unsigned wd, was14, scale_moved; uint32_t scale_max; bool mark; } T;
-unsigned elrs_crc14(const uint8_t *d, int n, unsigned crc) {
+unsigned HOT elrs_crc14(const uint8_t *d, int n, unsigned crc) {
     for (int i = 0; i < n; i++) { crc ^= (unsigned)d[i] << 6; for (int b = 0; b < 8; b++) crc = crc & 0x2000 ? (crc << 1) ^ 0x2E57 : crc << 1; crc &= 0x3fff; }
     return crc;
 }
@@ -35,7 +35,7 @@ static inline __attribute__((always_inline)) void gate_off() { WM(TONE1, RD(TONE
 static void IRAM_ATTR txclk(int on) { ((void (*)(int))0x4000650Cu)(on); }
 static void IRAM_ATTR wd_isr() { tone_word &= ~GATE; gate_off(); wd_fired++; T1I = 0; }
 static void IRAM_ATTR wd_start(uint32_t us) { wd_fired = 0; T1C = 0; T1I = 0; TEIE |= TEIE1; ETS_FRC1_INTR_ENABLE(); T1L = us * 5; T1C = (1 << TCTE) | (TIM_DIV16 << TCPD) | (TIM_EDGE << TCIT) | (1 << TCAR); }
-static void IRAM_ATTR wd_stop() { T1C = 0; TEIE &= ~TEIE1; T1I = 0; }
+static void wd_stop() { T1C = 0; TEIE &= ~TEIE1; T1I = 0; }
 static inline __attribute__((always_inline)) uint16_t pb_rd(uint8_t sel, uint8_t bank) { return ((uint32_t (*)(uint32_t, uint32_t))0x400074D8u)(sel, bank) & 0x1ff; }
 static bool IRAM_ATTR pb(uint8_t sel, uint8_t bank, uint16_t v) {
     WM(PBUS_CMD, (RD(PBUS_CMD) & 0xFFFF0001u) | (bank & 3u) << 14 | (v & 0x1ffu) << 5 | (sel & 7u) << 2 | 2u);
@@ -43,15 +43,15 @@ static bool IRAM_ATTR pb(uint8_t sel, uint8_t bank, uint16_t v) {
     WM(PBUS_CMD, RD(PBUS_CMD) & ~2u); return ok;
 }
 static struct { uint32_t t1, t2, t3, pbc, rx; uint16_t p0, p2, p7, p1, p6, d0, d1; } sv;
-static void IRAM_ATTR path_save() { sv.t1 = RD(TONE1) & ~GATE; sv.t2 = RD(TONE2) & ~GATE; sv.t3 = RD(TONE3) & ~GATE; sv.pbc = RD(PBUS_CMD); sv.rx = RD(RX_CTRL); sv.p0 = pb_rd(0, 1); sv.p2 = pb_rd(2, 1); sv.p7 = pb_rd(7, 1); sv.p1 = pb_rd(1, 1); sv.p6 = pb_rd(6, 1); sv.d0 = pb_rd(0, 2); sv.d1 = pb_rd(1, 2); }
-static bool IRAM_ATTR path_on() {
+static void path_save() { sv.t1 = RD(TONE1) & ~GATE; sv.t2 = RD(TONE2) & ~GATE; sv.t3 = RD(TONE3) & ~GATE; sv.pbc = RD(PBUS_CMD); sv.rx = RD(RX_CTRL); sv.p0 = pb_rd(0, 1); sv.p2 = pb_rd(2, 1); sv.p7 = pb_rd(7, 1); sv.p1 = pb_rd(1, 1); sv.p6 = pb_rd(6, 1); sv.d0 = pb_rd(0, 2); sv.d1 = pb_rd(1, 2); }
+static bool IRAM_ATTR __attribute__((noinline)) path_on() {      // in the fast memory: from the flash it took longer than PATH_CYC once in 15 times
     WM(RX_CTRL, RD(RX_CTRL) | 0x08000000u); WM(PBUS_CMD, RD(PBUS_CMD) | 1u); gate_off(); WM(TONE2, RD(TONE2) & ~GATE); WM(TONE3, RD(TONE3) & ~GATE);
     if (!pb(0, 1, 0) || pb_rd(0, 1) != 0) return false;                         // transmit gain 0, or nothing is sent
     if (!pb(0, 2, (uint16_t)dc[0]) || !pb(1, 2, (uint16_t)dc[1])) return false;
     if (!(pb(2, 1, 1) && pb(7, 1, 95) && pb(1, 1, 127) && pb(6, 1, 127)) || pb_rd(0, 1) != 0) return false;
     txclk(1); return true;
 }
-static void IRAM_ATTR path_off() {
+static void path_off() {
     gate_off(); txclk(0); WM(PBUS_CMD, RD(PBUS_CMD) | 1u);
     pb(6, 1, sv.p6); pb(1, 1, sv.p1); pb(7, 1, sv.p7); pb(2, 1, sv.p2); pb(0, 1, sv.p0); pb(0, 2, sv.d0); pb(1, 2, sv.d1);
     WM(TONE1, sv.t1); WM(TONE2, sv.t2); WM(TONE3, sv.t3); WM(RX_CTRL, sv.rx); WM(PBUS_CMD, sv.pbc & ~2u);
@@ -67,38 +67,50 @@ static bool IRAM_ATTR pll_ok() { return (ana_rd(7) & 0xD8) == 0xC0; }
 // The synthesizer stays in the middle of the channel, as for receiving. So what leaks of its carrier and the mirrored signal fall into the channel too, and no tuning is needed after
 // a reply: the first packet after it would come while the frequency still settles. No correction of the frequency either: the reply is then 14 kHz off the transmitter's own.
 static inline bool ours(int slot) { return T.mode && H.denom >= 2 && !(slot & (H.denom - 1)); }
+static void HOT reply_codes(const uint8_t *pkt) {     // 8 or 13 bytes
+    static const uint16_t mid[7] = {8, 16, DOWN, DOWN, QUARTER, 1, 1}; const int pre = rp->preamble, m = rp->sf < 7 ? 7 : 5;       // the two fixed chirps only at SF5 and SF6
+    memset(plan, 0, 2 * pre); memcpy(plan + pre, mid, 2 * m); plan_n = pre + m + encode_li(pkt, rp->nb, plan + pre + m, rp->sf, rp->cr); plan_us = ((4 * plan_n - 3) << rp->sf) * 4 / 13;
+}
 // Choose and encode the reply for `slot`: link statistics or a piece of telemetry (downlink.h).
-static bool reply_plan(int slot, int64_t now) {
+static bool HOT __attribute__((noinline)) reply_plan(int slot, int64_t now) {
     uint8_t pkt[8]; if (!prepare_stats(&H, slot, now + 6000, (unsigned)seed, pkt)) { T.refused++; return false; }
     const int piece = dl_plan(&H, slot, now); if (piece >= 0) dl_packet(pkt, piece, slot, (unsigned)seed);
-    memset(plan, 0, 14); static const uint8_t mid[7] = {8, 16, 64, 64, 65, 1, 1}; memcpy(plan + 14, mid, 7); encode_li_any(pkt, plan + 21, 6, 8);
+    if (rp->nb == 13) { uint8_t p[13]; full_from_short(pkt, piece >= 0 ? D.piece : nullptr, slot, (unsigned)seed16, p); reply_codes(p); } else reply_codes(pkt);
     T.planned++; return true;
 }
 static void IRAM_ATTR play(uint32_t dl, uint32_t off) {
-    uint32_t rem = 0; int w = 0;
-    for (int n = 0; n < 43; n++) {
-        const unsigned c = plan[n], len = c == 65 ? UPD / 4 : UPD, at = c >= 64 ? 0 : 2 * c; const uint16_t *k = c >= 64 ? kdn : kup;
+    uint32_t rem = 0; int w = 0; const unsigned all = upd;
+    for (int n = 0; n < plan_n; n++) {
+        const unsigned c = plan[n], len = c == QUARTER ? all / 4 : all, at = c >= DOWN ? 0 : 2 * c; const int8_t *k = c >= DOWN ? kdn : kup;
         for (unsigned j = 0; j < len; j++) {
-            const uint32_t v = k[(j + at) & (UPD - 1)]; int l; while ((l = (int32_t)(cyc() - dl)) < 0) {}
+            const uint32_t v = k[(j + at) & (all - 1)] & KMASK; int l; while ((l = (int32_t)(cyc() - dl)) < 0) {}
             WM(TONE1, tone_word | v); if (l > w) w = l;
+            if (!(j & 7) && l < 20) ring_take();
             dl += 98; rem += 6; if (rem >= 13) { rem -= 13; dl++; }
         }
     }
     while ((int32_t)(cyc() - dl) < 0) {}
     WM(TONE1, off); if (w > T.late) T.late = w; T.slow += w > 160;
 }
-static void reply_begin() {                       // once per run, interrupts still on
-    const int m = T.mode, s = T.shift; const bool k = T.mark; memset(&T, 0, sizeof T); memset(&D, 0, sizeof D); dl_link(); T.mode = m; T.shift = s; T.mark = k; T.spare = 1 << 30; memset(&H, 0, sizeof H); H.model = 255; H.sync_slot = H.rc_slot = H.last_slot = -1; rp = &elrs_rates[0];
+static const void *tab_for;                       // the rate these tables are for
+static void reply_tables() {
+    tab_for = rp; upd = 2 << rp->sf;
     float eu = 0, ed = 0;                         // rounding error carried on, so the phase stays right
-    for (int j = 0; j < UPD; j++) {
-        const float f = (L_mirror ? -10.4f : 10.4f) * ((j + .5f) / UPD - .5f), xu = f + eu, xd = ed - f; const int ku = (int)floorf(xu + .5f), kd = (int)floorf(xd + .5f);
-        eu = xu - ku; ed = xd - kd; kup[j] = ku & KMASK; kdn[j] = kd & KMASK;
+    for (int j = 0; j < upd; j++) {
+        const float f = (L_mirror ? -10.4f : 10.4f) * ((j + .5f) / upd - .5f), xu = f + eu, xd = ed - f; const int ku = (int)floorf(xu + .5f), kd = (int)floorf(xd + .5f);
+        eu = xu - ku; ed = xd - kd; kup[j] = (int8_t)ku; kdn[j] = (int8_t)kd;
     }
-    NmiTimSetFunc(wd_isr); set_txdc_pbus(0, dc, 0);       // the library's own balance for gain 0, made at every start. Best as it is: 9 and 11 beside it the carrier was as strong as the signal
-    memset(plan, 0, sizeof plan); tone_word = RD(TONE1) & ~(KMASK | SCALE | GATE); const uint32_t ps = xt_rsil(15); play(cyc() + 3000, tone_word); xt_wsr_ps(ps); tone_word = 0; T.late = 0; T.slow = 0;     // silent pass: loads the code
+}
+static void reply_warm() {                        // silent pass: loads the code
+    memset(plan, 0, sizeof plan); plan_n = 43; tone_word = RD(TONE1) & ~(KMASK | SCALE | GATE); const uint32_t ps = xt_rsil(15); play(cyc() + 3000, tone_word); xt_wsr_ps(ps); tone_word = 0; T.late = 0; T.slow = 0;
+}
+static void reply_begin() {                       // once per run, interrupts still on
+    const int m = T.mode, s = T.shift; const bool k = T.mark; memset(&T, 0, sizeof T); memset(&D, 0, sizeof D); dl_link(); T.mode = m; T.shift = s; T.mark = k; T.spare = 1 << 30; memset(&H, 0, sizeof H); H.model = 255; H.sync_slot = H.rc_slot = H.last_slot = -1;
+    reply_tables(); NmiTimSetFunc(wd_isr); set_txdc_pbus(0, dc, 0);       // the library's own balance for gain 0, made at every start. Best as it is: 9 and 11 beside it the carrier was as strong as the signal
+    reply_warm();
 }
 // res: 0 sent (or would have been), 1 too late, 2 PLL not ready, 3 path or gain not right, 4 carrier-off timer fired
-static void IRAM_ATTR turnaround(uint32_t launch, int ch) {
+static void HOT __attribute__((noinline)) turnaround(uint32_t launch, int ch) {
     const uint32_t t0 = cyc(); hop(ch); const uint32_t d = cyc() - t0; if (d > T.tune_max) T.tune_max = d;
     const bool rf = T.mode == 2, set = scale_set(); int r = 0; const int32_t left = (int32_t)(launch - PATH_CYC - cyc()); if (left < T.spare) T.spare = left;
     if (!set) r = 3; else if (!pll_ok()) r = 2; else if (left < 160 || left > 320000) r = 1;
@@ -106,7 +118,7 @@ static void IRAM_ATTR turnaround(uint32_t launch, int ch) {
         path_save(); if (sv.p0) T.was14++;
         const uint32_t base = RD(TONE1) & ~(KMASK | SCALE | GATE);
         while ((int32_t)(cyc() - (launch - PATH_CYC)) < 0) {}
-        tone_word = base | (rf ? GATE : 0); wd_start(3600); const uint32_t on = cyc();
+        tone_word = base | (rf ? GATE : 0); wd_start(plan_us + 220); const uint32_t on = cyc();
         if (rf && !path_on()) r = 3;
         if ((int32_t)(launch - cyc()) < 0) r = 1;
         if (!r) play(launch, base);

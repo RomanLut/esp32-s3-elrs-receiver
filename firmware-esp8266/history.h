@@ -19,7 +19,7 @@ static void bench_history(int slot, bool ok, bool v, int fr, int c16, int drift)
     if (v && (slot & 3) == 1) { B.q += R16.q[0]; B.m++; const int l = level(); B.low = min(B.low, l); B.high = max(B.high, l); }      // far from our reply: there is time
     if (cyc() - B.at < 160000000u) return;
 #define M(a, n) (int16_t)((a) / max(1, (int)(n)))
-    int16_t r[20] = {(int16_t)B.ok, (int16_t)B.bad, (int16_t)B.none, M(B.q, B.m), (int16_t)B.low, (int16_t)B.high, (int16_t)A.at, (int16_t)A.changes, M(16 * B.e3[1], B.n3[1]), M(16 * B.e3[2], B.n3[2]), M(16 * B.e3[3], B.n3[3]), M(B.dr, B.ok), (int16_t)B.late, M(B.bl, B.bn), M(B.be, B.bn), M(B.bd, B.bn), (int16_t)B.bq, (int16_t)c16, (int16_t)(F.repaired - B.rep), (int16_t)(F.per - 640000)};
+    int16_t r[20] = {(int16_t)B.ok, (int16_t)B.bad, (int16_t)B.none, M(B.q, B.m), (int16_t)B.low, (int16_t)B.high, (int16_t)A.at, (int16_t)A.changes, M(16 * B.e3[1], B.n3[1]), M(16 * B.e3[2], B.n3[2]), M(16 * B.e3[3], B.n3[3]), M(B.dr, B.ok), (int16_t)B.late, M(B.bl, B.bn), M(B.be, B.bn), M(B.bd, B.bn), (int16_t)B.bq, (int16_t)c16, (int16_t)(F.repaired - B.rep), (int16_t)(F.per - R.slot)};
     uint8_t f[50]; const int len = frame_crsf(0x7F, (const uint8_t *)r, sizeof r, f); crsf_put(f, len); memset(&B, 0, sizeof B); B.at = cyc(); B.rep = F.repaired;
 }
 // CAP: raw recordings of the link to the PC, as frames 0x7D between the control packets, some 8 per second: every kind of slot, also the lost ones. Samples as two signed
@@ -48,6 +48,7 @@ static struct { int n, idx, fr, c16, drift, gain, used, lost; } K[3];
 static uint16_t ch_all[80], ch_ok[80], ch_none[80];         // packets by channel
 static void bench_keep(int n, int idx, bool ok, bool v, int fr, int c16, int drift, uint32_t) {
     ch_all[seq[idx]]++; ch_ok[seq[idx]] += v; ch_none[seq[idx]] += !ok;
+    if (L_sf != 6) return;
     static int next = 1; const int k = v ? 0 : next; if (v ? K[0].n + 500 > n && K[0].used : !ok) return;
     memcpy(buf + 1850 + 1100 * k, buf, 4 * 1100); K[k] = {n, idx, fr, c16, drift, A.at, 1, 0}; if (!v) next = 3 - next;
 }

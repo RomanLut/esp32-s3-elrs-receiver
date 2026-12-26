@@ -14,14 +14,20 @@
 #endif
 #ifndef HOT
 #define HOT
+#define HOT_CALL
 #define HOTTEST
 #endif
 enum { SYM = 1280, CHIP = 20 };
-typedef struct { uint8_t p[8]; int sfd, cfo, cfo16, nsym, par_ok, par_n, fixed, init; bool sure; } lora_pkt_t;      // sfd: start of the first down-chirp, units; cfo in bins
+typedef struct { uint8_t p[13]; int sfd, cfo, cfo16, nsym, par_ok, par_n, fixed, init; bool sure; } lora_pkt_t;      // sfd: start of the first down-chirp, units; cfo in bins
 // ELRS mirrors its LoRa signal (inverted I/Q) for the binding phrases whose last UID byte is odd. This decoder was made for that kind;
 // L_mirror turns the samples of the other kind around. Frequency offsets then come out with the opposite sign.
 static bool L_mirror;
-static const uint32_t *L_buf; static int L_n;
+static const uint32_t *L_buf; static int L_n;                                      // the recording and its number of samples
+// L_pack: samples of two signed bytes instead of two words of 16 bits, for the long packets of 50 Hz and 100 Hz Full. Strong signals are cut off then, which a chirp does not mind.
+static bool L_pack; static int L_sf = 6, L_nb = 8;           // spreading factor, bytes in a packet: 8, or 13 in the Full modes
+static void HOT lora_sample(int i, int32_t *a, int32_t *b) {
+    if (L_pack) { const int16_t v = ((const int16_t *)L_buf)[i]; *b = (int8_t)v; *a = (v - *b) >> 8; } else { *a = (int32_t)L_buf[i] >> 16; *b = (int16_t)L_buf[i]; }
+}
 static int32_t L_re[128]; static int32_t *const L_im = L_re + 64; static int L_rot;              // fractional frequency offset removed from up-chirps, 1/8 bin
 
 // The interpolation filter for each 1/13 sample. A sample holds I and Q in one word, so with coefficients this small one multiplication does both: the two sums
@@ -32,10 +38,10 @@ static const int16_t L_FIR[13][8] = {{0,-1,3,7,3,-1,0,1}, {0,-1,3,7,4,-1,0,1}, {
 // The amplifiers add a constant to the samples, 45 at one gain step, as strong as the signal in the next room: without this half the packets there were lost.
 // So take the mean away, over many symbols, as each chirp has a mean of nearly nothing. In 1/16, multiplied with the sum of each filter row.
 static uint32_t L_OFF[13]; static int L_sh = 3;           // L_sh: bits dropped before squaring; none for weak signals, whose noise would become 0
-static void lora_offset(int from, int to) {                       // once in a packet, so it can stay in the flash
-    int32_t a = 0, b = 0; const int step = (to - from) >> 8; for (int k = 0; k < 256; k++, from += step) { a += (int32_t)L_buf[from] >> 16; b += (int16_t)L_buf[from]; }
+static void HOT lora_offset(int from, int to) {                   // once in a packet
+    int32_t a = 0, b = 0, x, y; const int step = (to - from) >> 8; for (int k = 0; k < 256; k++, from += step) { lora_sample(from, &x, &y); a += x; b += y; }
     a >>= 4; b >>= 4; uint32_t e = 0; from -= 256 * step;
-    for (int k = 0; k < 64; k++, from += 4 * step) { const int32_t x = ((int32_t)L_buf[from] >> 16) - (a >> 4), y = (int16_t)L_buf[from] - (b >> 4); e += (uint32_t)(x * x + y * y) >> 6; }
+    for (int k = 0; k < 64; k++, from += 4 * step) { lora_sample(from, &x, &y); x -= a >> 4; y -= b >> 4; e += (uint32_t)(x * x + y * y) >> 6; }
     L_sh = e < 100 * 100 ? 0 : 3;
     for (int p = 0; p < 13; p++) { int32_t h = 0; for (int j = 0; j < 8; j++) h += L_FIR[p][j]; L_OFF[p] = ((uint32_t)((a * h) >> 4) << 16) + (uint32_t)((b * h) >> 4); }
 }
@@ -70,9 +76,10 @@ static void HOTTEST lora_filter(const uint32_t *x, int ph, uint32_t *o) {
 }
 // One symbol of 64 chips starting at time t: interpolate, multiply with the chirp (up: remove an up-chirp). Of a word with I and Q the multiplier takes the lower half
 // as it is, and adding half of its range corrects the borrow in the upper half.
+static uint32_t L_w[256];                                 // filtered chips: 64, more at SF7 and SF8
 static void HOTTEST lora_fetch(int32_t t, bool up) {
     const int32_t i = t / 13; if (i < 3 || i + 104 > L_n) { for (int k = 0; k < 128; k++) L_re[k] = 0; return; }
-    static uint32_t w[64]; lora_filter(L_buf + i - 3, t - 13 * i, w); const uint32_t *x = w, *const end = w + 64; const int16_t *c = up ? L_UP[L_rot][0] : L_CH[0]; const uint8_t *rev = L_REV;
+    lora_filter(L_buf + i - 3, t - 13 * i, L_w); const uint32_t *x = L_w, *const end = L_w + 64; const int16_t *c = up ? L_UP[L_rot][0] : L_CH[0]; const uint8_t *rev = L_REV;
     if (up != L_mirror) for (; x < end; c += 2) {                  // the product with the chirp, or with its mirror image: the same with the other sign of Q
         const uint32_t s = *x++; const int16_t b = (int16_t)s, a = (int16_t)((s + 0x8000u) >> 16), u = c[0], v = c[1]; int32_t *const r = L_re + *rev++; r[0] = (a * u - b * v) >> 16; r[64] = (a * v + b * u) >> 16;
     } else for (; x < end; c += 2) {
@@ -100,14 +107,14 @@ static void HOTTEST L_ORDER lora_fft(void) {
 }
 // How far a tone is from the middle of its bin, in 1/256 bin: from the bin and its two neighbours with their phases, not from their strengths only. With noise that is
 // several times as exact, and the start of a packet a third of a chip off loses half of the weak ones.
-static int lora_between(const int32_t *re, int b) {
+static int HOT lora_between(const int32_t *re, int b) {
     const int32_t *const c = re + b, *const u = re + ((b + 1) & 63), *const l = re + ((b - 1) & 63);
     int32_t dr = 2 * c[0] - u[0] - l[0], di = 2 * c[64] - u[64] - l[64], nr = l[0] - u[0], ni = l[64] - u[64]; int s = 0;
     for (const uint32_t m = (uint32_t)(abs(dr) | abs(di) | abs(nr) | abs(ni)); m >> s >= 8192;) s++;
     dr >>= s; di >>= s; nr >>= s; ni >>= s; const int r = (nr * dr + ni * di) / (((dr * dr + di * di) >> 8) + 1); return r > 192 ? 192 : r < -192 ? -192 : r;
 }
 // Strongest bin; *q = its share of the symbol's energy, 0 ... 256. The energy of all bins goes to L_pw, their sum to L_sum.
-static uint32_t L_any[64], *L_pw = L_any, L_sum;
+static uint32_t L_any[256], *L_pw = L_any, L_sum;
 static int HOTTEST lora_peak(int32_t t, bool up, int *q) {
     lora_fetch(t, up); lora_fft();
     uint32_t m = 0, e = 0, *p = L_pw; const int32_t *r = L_re, *best = r; const int sh = L_sh;
@@ -127,16 +134,22 @@ static int lora_init(const uint8_t *p) {
     for (int i = 6; i >= 0; i--) { for (int b = 0; b < 8; b++) c = c & 1 ? ((c ^ 0x2E57) & 0x3fff) >> 1 | 0x2000 : c >> 1; c ^= (uint32_t)d[i] << 6; c &= 0x3fff; }
     return (int)c;
 }
-static void lora_bytes(const uint16_t *pl, lora_pkt_t *o) {       // from four data planes of 16 bits
+// The same for the 13-byte packets: CRC-16 with the polynomial 0x3D65 over the first 11 bytes.
+static int lora_init16(const uint8_t *p) {
+    uint32_t c = p[11] | (uint32_t)p[12] << 8;
+    for (int i = 10; i >= 0; i--) { for (int b = 0; b < 8; b++) c = c & 1 ? (c ^ 0x3D65) >> 1 | 0x8000 : c >> 1; c ^= (uint32_t)p[i] << 8; }
+    return (int)c;
+}
+static void HOT lora_bytes(const uint32_t *pl, lora_pkt_t *o) {       // from four data planes of 16 or 26 bits
     uint8_t w = 255;
-    for (int j = 0; j < 8; j++) {
+    for (int j = 0; j < L_nb; j++) {
         unsigned b = 0;
         for (int k = 0; k < 4; k++) { b |= (pl[k] >> 2 * j & 1u) << k; b |= (pl[k] >> (2 * j + 1) & 1u) << (k + 4); }
         o->p[j] = b ^ w; w = (uint8_t)(w << 1 | ((w >> 7 ^ w >> 5 ^ w >> 4 ^ w >> 3) & 1));
     }
-    o->init = lora_init(o->p);
+    o->init = L_nb == 13 ? lora_init16(o->p) : lora_init(o->p);
 }
-static void lora_bits(const uint8_t *g, int nsym, lora_pkt_t *o) {
+static void HOT lora_bits(const uint8_t *g, int nsym, lora_pkt_t *o) {
     uint16_t pl[8] = {0}, have[8] = {0};
     for (int j = 0; j < nsym; j++) {
         const unsigned v = g[j] ^ g[j] >> 1;
@@ -150,7 +163,7 @@ static void lora_bits(const uint8_t *g, int nsym, lora_pkt_t *o) {
         const uint16_t f0 = s0 & ~s1 & s2 & s3, f1 = s0 & s1 & s2 & ~s3, f2 = s0 & s1 & ~s2 & s3, f3 = ~s0 & s1 & s2 & s3;
         pl[0] ^= f0; pl[1] ^= f1; pl[2] ^= f2; pl[3] ^= f3; o->fixed = __builtin_popcount(f0) + __builtin_popcount(f1) + __builtin_popcount(f2) + __builtin_popcount(f3);
     }
-    lora_bytes(pl, o);
+    const uint32_t d[4] = {pl[0], pl[1], pl[2], pl[3]}; lora_bytes(d, o);
 }
 // Decode a packet whose first fixed up-chirp starts near t (within a few chips). Returns the timing correction in units, or -999.
 static int HOT lora_data(int32_t t, int maxsym, lora_pkt_t *o) {
@@ -167,7 +180,7 @@ static int HOT lora_data(int32_t t, int maxsym, lora_pkt_t *o) {
     lora_bits(g, n, o); return bd;
 }
 // Angle of (x, y), 256 per turn, at most one unit off.
-static int lora_angle(int32_t x, int32_t y) {
+static int HOT lora_angle(int32_t x, int32_t y) {
     const int32_t ax = abs(x), ay = abs(y), hi = ax > ay ? ax : ay, lo = ax > ay ? ay : ax; if (!hi) return 0;
     const int32_t r = hi > 0x7ffff ? lo / (hi >> 12) : (lo << 12) / hi, a = (r * (32 * 4096 + 11 * (4096 - r)) / 4096 + 2048) >> 12;      // r: 0 ... 4096, 4096 = 45 degrees = 32
     const int v = ax > ay ? a : 64 - a, u = x < 0 ? 128 - v : v; return y < 0 ? -u : u;
@@ -180,20 +193,26 @@ static int lora_angle(int32_t x, int32_t y) {
 // up) lost every packet although the signal was as strong as before. The phase from the first fixed symbol to the second depends on the frequency only: *drift
 // is how far c16 is off, in 1/256 bin, -128 ... 127 (a whole bin does no harm and is not seen). The caller corrects c16 with it. Both are taken at the same place.
 // Interference hits single symbols. So each of the two counts with the shares of its own energy, not with its strength.
-static struct { int32_t t; int f, have; uint8_t g[16], q[16]; uint32_t sum[16]; } R16;         // the symbols of the last packet, for lora_repair() and lora_soft()
+// From SF7 on (lora7.h) the first 8 symbols carry two bits less than the others.
+static struct { int32_t t; int f, have, max; uint8_t g[32], q[32]; uint32_t sum[32]; } R16;         // the symbols of the last packet, for lora_repair() and lora_soft()
 // The energies of all bins of the 16 symbols, for lora_soft(): 1024 words from the caller, who has them at the end of its buffer while it follows a link. NULL: without lora_soft().
 static uint32_t *L_keep;
-static void lora_symbol(int n, int32_t t, int f) {
+static void lora7_symbol(int n); static bool lora7_more(int n); static void lora5_symbols(int n);
+static inline int lora7_kept(int j) { return L_sf < 7 ? j << L_sf : j < 8 ? j << (L_sf - 2) : (j - 6) << L_sf; }     // where the shares of symbol j are in L_keep
+static inline int lora_width(int j) { return L_sf >= 7 && j < 8 ? L_sf - 2 : L_sf; }        // bits in symbol j, and the number of its first bit
+static int HOT lora_first(int j) { return L_sf < 7 ? L_sf * j : j < 8 ? (L_sf - 2) * j : L_sf * j - 16; }
+static int HOT lora_symbols(int bits) { return L_sf < 7 ? (bits + L_sf - 1) / L_sf : (bits + 16 + L_sf - 1) / L_sf; }          // that hold the first `bits` bits (at least 8 of them)
+static void HOT lora_symbol(int n, int32_t t, int f) {
     int q; if (L_keep) L_pw = L_keep + 64 * n; const int b = lora_peak(t + (n + 2) * SYM, true, &q); L_pw = L_any; R16.sum[n] = L_sum; R16.g[n] = (uint8_t)((b - f) & 63); R16.q[n] = (uint8_t)(q > 255 ? 255 : q);
 }
-static uint32_t lora_scale(uint32_t e, int *s) { *s = 0; while (e >> *s > 65535) ++*s; return (1u << 26) / ((e >> *s) + 1); }      // (v >> s) * this >> 16 = v in 1/1024 of e
+static uint32_t HOT lora_scale(uint32_t e, int *s) { *s = 0; while (e >> *s > 65535) ++*s; return (1u << 26) / ((e >> *s) + 1); }      // (v >> s) * this >> 16 = v in 1/1024 of e
 static int lora_two(int32_t t, int32_t *one, int *a1, int *a2) {                        // strongest bin of the two fixed symbols; its shares, of 1024
     static uint32_t p1[64]; int q, s1, s2; L_pw = p1; (void)lora_peak(t, true, &q); L_pw = L_any; const uint32_t m1 = lora_scale(L_sum, &s1); memcpy(one, L_re, sizeof L_re);
     (void)lora_peak(t + SYM, true, &q); const uint32_t m2 = lora_scale(L_sum, &s2); int b = 0, top = -1;
     for (int k = 0; k < 64; k++) { const int x = (int)((p1[k] >> s1) * m1 >> 16), y = (int)((L_any[k] >> s2) * m2 >> 16); if (x + y > top) { top = x + y; b = k; *a1 = x; *a2 = y; } }
     return b;
 }
-static bool lora_track(int32_t t, int c16, lora_pkt_t *o, int *err, int *drift) {
+static bool HOT_CALL lora_track(int32_t t, int c16, lora_pkt_t *o, int *err, int *drift) {
     const int want = ((c16 + 1) >> 4) + 1, f = want & 63; L_rot = ((c16 + 1) & 15) >> 1;       // the fixed chirps carry code 1
     lora_offset(t / 13, L_n);
     static int32_t one[128]; int a1, a2, b, e, late = 0;
@@ -215,13 +234,18 @@ static bool lora_track(int32_t t, int c16, lora_pkt_t *o, int *err, int *drift) 
     o->nsym = 11; o->cfo = f; *err = late; lora_bits(R16.g, 11, o); return true;
 }
 // Symbols 11 to 15, the first redundancy, up to `to`, as long as early() allows another transform.
-static void lora_more(bool (*early)(void), int to) {
-    for (; R16.have < to && early(); R16.have++) lora_symbol(R16.have, R16.t, R16.f);
+static void HOT lora_more(bool (*early)(void), int to) {
+    if (L_sf == 5) { while (R16.have < to && R16.have < R16.max && early()) lora5_symbols(R16.have); return; }
+    for (; R16.have < to && early(); R16.have++) {               // a symbol behind the end of the recording stays unknown: it must not count as redundancy
+        if (L_sf >= 7) { if (!lora7_more(R16.have)) break; lora7_symbol(R16.have); } else { if ((R16.t + (R16.have + 2) * SYM) / 13 + 104 > L_n) break; lora_symbol(R16.have, R16.t, R16.f); }
+    }
 }
 // The packet fits with its first 11 symbols. That alone is only a checksum of 14 bits: at the edge of the range 1 in 25000 was wrong, and those were nearly all the wrong
 // packets there are. So compare the next five symbols with what they have to be: three of them are right by chance once in 26000. It stops at the third, as each
 // costs 130 us. False: wrong, very weak, or no time to look.
-static bool lora_check(bool (*early)(void)) {
+static bool lora7_check(bool (*early)(void));
+static bool HOT lora_check(bool (*early)(void)) {
+    if (L_sf != 6) return lora7_check(early);
     uint32_t d[3] = {0};
     for (int j = 0; j < 11; j++) { const uint32_t v = R16.g[j] ^ R16.g[j] >> 1; const int b = 6 * j, w = b >> 5, s = b & 31; d[w] |= v << s; if (s > 26) d[w + 1] |= v >> (32 - s); }
     const uint32_t mid = d[0] >> 16 ^ (d[1] & 0xffffu), sums = ((d[0] ^ mid) & 0xffffu) | (mid ^ d[1] >> 16) << 16; int right = 0;       // planes 0+1+2 and 1+2+3
@@ -231,25 +255,27 @@ static bool lora_check(bool (*early)(void)) {
 // The packet did not fit: rebuild it with the redundancy. ELRS sends 8 planes of 16 bits, six bits per symbol: four planes of data (symbols 0 to 10), then the sums of
 // planes 0+1+2 and 1+2+3 (to symbol 15), then two more that come too late for us. The symbols with the least energy in one bin are taken as unknown, one more each
 // time, and computed from the sums; the sums left over must be right. o->sure: at least 14 of them were left, together with the checksum 28 bits: no wrong packet in 9 million. With 8 left it was 1 in 90000. early(): time for one more transform? Without it the rest counts as unknown.
-static bool lora_repair(lora_pkt_t *o, bool (*early)(void), bool (*fits)(const lora_pkt_t *)) {
-    lora_more(early, 16);
-    if (R16.have < 13) return false;
-    unsigned gone = 0xffffu << R16.have & 0xffffu;
+static uint32_t HOT lora_plane(const uint32_t *d, int p) { const int b = 2 * L_nb * p, w = b >> 5, s = b & 31; return s ? d[w] >> s | d[w + 1] << (32 - s) : d[w]; }      // plane p of the bits in d
+static bool HOT_CALL lora_repair(lora_pkt_t *o, bool (*early)(void), bool (*fits)(const lora_pkt_t *)) {
+    const int nib = 2 * L_nb, all = lora_symbols(6 * nib); lora_more(early, all);        // 16 or 26 bits in a plane
+    if (R16.have < lora_symbols(4 * nib) + (L_sf < 7 ? 2 : 1)) return false;
+    const uint32_t full = (1u << nib) - 1; uint32_t gone = (uint32_t)((1ull << all) - (1ull << R16.have));
     for (int k = 0; k < 5; k++) {
-        if (k) { int low = -1; for (int j = 0; j < 16; j++) if (!(gone >> j & 1) && (low < 0 || R16.q[j] < R16.q[low])) low = j; gone |= 1u << low; }
-        uint32_t bits[4] = {0}, miss[4] = {0};                                  // 96 bits, in words of 32
-        for (int j = 0; j < 16; j++) {
-            const uint32_t v = (gone >> j & 1) ? 0 : R16.g[j] ^ R16.g[j] >> 1, x = (gone >> j & 1) ? 63 : 0; const int b = 6 * j, w = b >> 5, s = b & 31;
-            bits[w] |= v << s; miss[w] |= x << s; if (s > 26) { bits[w + 1] |= v >> (32 - s); miss[w + 1] |= x >> (32 - s); }
+        if (L_sf != 6 && !early()) return false;                                // 26 bits take as long as a symbol, 200 us
+        if (k) { int low = -1; for (int j = 0; j < all; j++) if (!(gone >> j & 1) && (low < 0 || R16.q[j] < R16.q[low])) low = j; gone |= 1u << low; }
+        uint32_t bits[6] = {0}, miss[6] = {0};                                  // 96 or 156 bits, in words of 32
+        for (int j = 0; j < all; j++) {
+            const uint32_t v = (gone >> j & 1) ? 0 : R16.g[j] ^ R16.g[j] >> 1, x = (gone >> j & 1) ? (1u << lora_width(j)) - 1 : 0; const int b = lora_first(j), w = b >> 5, s = b & 31;
+            bits[w] |= v << s; miss[w] |= x << s; if (s > 24) { bits[w + 1] |= v >> (32 - s); miss[w + 1] |= x >> (32 - s); }
         }
-        uint16_t pl[6], no[6]; for (int p = 0; p < 6; p++) { pl[p] = (uint16_t)(bits[p >> 1] >> 16 * (p & 1)); no[p] = (uint16_t)(miss[p >> 1] >> 16 * (p & 1)); }
-        static const uint8_t in[2][4] = {{0, 1, 2, 4}, {1, 2, 3, 5}}; uint16_t used[2] = {0, 0};
+        uint32_t pl[6], no[6]; for (int p = 0; p < 6; p++) { pl[p] = lora_plane(bits, p) & full; no[p] = lora_plane(miss, p) & full; }
+        static const uint8_t in[2][4] = {{0, 1, 2, 4}, {1, 2, 3, 5}}; uint32_t used[2] = {0, 0};
         for (int pass = 0; pass < 4; pass++) for (int i = 0; i < 4; i++) {
             const uint8_t *a = in[pass & 1]; const int p = a[i], x = a[(i + 1) & 3], y = a[(i + 2) & 3], z = a[(i + 3) & 3];
-            const uint16_t only = no[p] & (uint16_t)~(no[x] | no[y] | no[z]); pl[p] = (uint16_t)((pl[p] & ~only) | ((pl[x] ^ pl[y] ^ pl[z]) & only)); no[p] &= (uint16_t)~only; used[pass & 1] |= only;
+            const uint32_t only = no[p] & ~(no[x] | no[y] | no[z]); pl[p] = (pl[p] & ~only) | ((pl[x] ^ pl[y] ^ pl[z]) & only); no[p] &= ~only; used[pass & 1] |= only;
         }
         if (no[0] | no[1] | no[2] | no[3]) return false;                        // too many unknown
-        const uint16_t c0 = (uint16_t)~(used[0] | no[4]), c1 = (uint16_t)~(used[1] | no[5]);
+        const uint32_t c0 = full & ~(used[0] | no[4]), c1 = full & ~(used[1] | no[5]);
         if (__builtin_popcount(c0) + __builtin_popcount(c1) < 4) return false;  // nothing left that would notice a wrong guess
         if (((pl[0] ^ pl[1] ^ pl[2] ^ pl[4]) & c0) | ((pl[1] ^ pl[2] ^ pl[3] ^ pl[5]) & c1)) continue;
         lora_bytes(pl, o); if (fits(o)) { o->fixed = k; o->sure = __builtin_popcount(c0) + __builtin_popcount(c1) >= 14; return true; }
@@ -259,35 +285,39 @@ static bool lora_repair(lora_pkt_t *o, bool (*early)(void), bool (*fits)(const l
 // The last try for a packet that lora_repair() gave up. It does not take the strongest bin of a symbol for certain: each of the 96 bits gets a weight, how much stronger
 // the best bin with a 0 is than the best one with a 1. Each column of the six planes is one of 16 words. The word that fits best with all six weights wins, and
 // the two least certain columns are tried both ways. These packets always count as doubtful: one in 4000 wrong ones fits.
-static uint32_t lora_root(uint32_t v) { uint32_t r = 0; for (uint32_t b = 1u << 14; b; b >>= 2) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; } return r; }
+static uint32_t HOT lora_root(uint32_t v) { uint32_t r = 0; for (uint32_t b = 1u << 14; b; b >>= 2) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; } return r; }
 static bool lora_soft(lora_pkt_t *o, bool (*fits)(const lora_pkt_t *)) {
     if (!L_keep) return false;
-    int l[96] = {0};
+    int l[156]; memset(l, 0, sizeof l); const int nib = 2 * L_nb, lim = 6 * nib;
     for (int j = 0; j < R16.have; j++) {
-        int s; const uint32_t m = lora_scale(R16.sum[j], &s), *const p = L_keep + 64 * j; uint32_t a[32], m0 = 0, m1 = 0;
+        int s; const uint32_t m = L_sf != 6 ? 1024 : lora_scale(R16.sum[j], &s), *const p = L_keep + 64 * j; uint32_t a[128], m0 = 0, m1 = 0; int *const to = l + lora_first(j), top = lora_width(j) - 1;
+        if (L_sf != 6) {                                             // kept as shares already, in the order of the values
+            s = 0; const uint16_t *x = (const uint16_t *)L_keep + lora7_kept(j), *y = x + (2 << top) - 1;
+            for (int k = 0; k < 1 << top; k++) { const int g = k ^ k >> 1; const uint32_t u = *x++, v = *y--; if (u > m0) m0 = u; if (v > m1) m1 = v; a[g] = u > v ? u : v; }
+        } else
         for (int k = 0; k < 32; k++) { const int g = k ^ k >> 1; const uint32_t x = p[(k + R16.f) & 63], y = p[(63 - k + R16.f) & 63]; if (x > m0) m0 = x; if (y > m1) m1 = y; a[g] = x > y ? x : y; }     // Gray code: 63 - k differs from k in the highest bit only
-        l[6 * j + 5] = (int)lora_root((m0 >> s) * m >> 12) - (int)lora_root((m1 >> s) * m >> 12);                    // strengths, up to 128; the mean of noise is 14
-        for (int b = 4; b >= 0; b--) {
+        if (to + top < l + lim) to[top] = (int)lora_root((m0 >> s) * m >> 12) - (int)lora_root((m1 >> s) * m >> 12);                    // strengths, up to 128; the mean of noise is 14
+        for (int b = top - 1; b >= 0; b--) {
             m0 = m1 = 0; const int h = 1 << b;
             for (uint32_t *x = a, *y = a + h, *const end = y; x < end; x++, y++) { const uint32_t u = *x, v = *y; if (u > m0) m0 = u; if (v > m1) m1 = v; if (v > u) *x = v; }
-            l[6 * j + b] = (int)lora_root((m0 >> s) * m >> 12) - (int)lora_root((m1 >> s) * m >> 12);
+            if (to + b < l + lim) to[b] = (int)lora_root((m0 >> s) * m >> 12) - (int)lora_root((m1 >> s) * m >> 12);
         }
     }
-    uint8_t best[16], other[16]; int gap[16];
-    for (int i = 0; i < 16; i++) {                                 // the bits of planes 1 and 2 in all four ways; those of 0 and 3 then follow, each from its own weight and one sum
+    uint8_t best[26], other[26]; int gap[26];
+    for (int i = 0; i < nib; i++) {                                 // the bits of planes 1 and 2 in all four ways; those of 0 and 3 then follow, each from its own weight and one sum
         const int *w = l + i; int top = -100000, next = -100000; best[i] = other[i] = 0;
         for (int c = 0; c < 8; c += 2) {
-            const int x = (c >> 1 ^ c >> 2) & 1, y = w[0] + (x ? -w[64] : w[64]), z = w[48] + (x ? -w[80] : w[80]), ay = abs(y), az = abs(z), v = (c & 2 ? -w[16] : w[16]) + (c & 4 ? -w[32] : w[32]) + ay + az;
+            const int x = (c >> 1 ^ c >> 2) & 1, y = w[0] + (x ? -w[4 * nib] : w[4 * nib]), z = w[3 * nib] + (x ? -w[5 * nib] : w[5 * nib]), ay = abs(y), az = abs(z), v = (c & 2 ? -w[nib] : w[nib]) + (c & 4 ? -w[2 * nib] : w[2 * nib]) + ay + az;
             const int word = c | (y < 0) | (z < 0) << 3, near = v - 2 * (ay < az ? ay : az), flip = word ^ (ay < az ? 1 : 8);
             if (v > top) { if (top > next) { next = top; other[i] = best[i]; } top = v; best[i] = (uint8_t)word; } else if (v > next) { next = v; other[i] = (uint8_t)word; }
             if (near > next) { next = near; other[i] = (uint8_t)flip; }
         }
         gap[i] = top - next;
     }
-    int u = 0, v = -1; for (int i = 1; i < 16; i++) { if (gap[i] < gap[u]) { v = u; u = i; } else if (v < 0 || gap[i] < gap[v]) v = i; }
+    int u = 0, v = -1; for (int i = 1; i < nib; i++) { if (gap[i] < gap[u]) { v = u; u = i; } else if (v < 0 || gap[i] < gap[v]) v = i; }
     for (int k = 0; k < 4; k++) {
-        uint16_t pl[4] = {0};
-        for (int i = 0; i < 16; i++) { const uint32_t c = (i == u && (k & 1)) || (i == v && (k & 2)) ? other[i] : best[i]; for (int p = 0; p < 4; p++) pl[p] |= (uint16_t)((c >> p & 1) << i); }
+        uint32_t pl[4] = {0};
+        for (int i = 0; i < nib; i++) { const uint32_t c = (i == u && (k & 1)) || (i == v && (k & 2)) ? other[i] : best[i]; for (int p = 0; p < 4; p++) pl[p] |= (c >> p & 1) << i; }
         lora_bytes(pl, o); if (fits(o)) { o->fixed = 5; o->sure = false; return true; }
     }
     return false;
@@ -295,9 +325,10 @@ static bool lora_soft(lora_pkt_t *o, bool (*fits)(const lora_pkt_t *)) {
 // Find a packet again whose frequency offset c16 is known from before. lora_find() needs a signal 4 to 6 dB stronger than lora_track(): a link lost far away came back only at
 // half the distance. This adds up five symbols of the preamble, takes the start of the symbols from the sum, looks for the two down-chirps at each of the next places,
 // and lets the error correction decide. rec: the recording is from 0 to L_n. True: *o, with sfd.
+static uint16_t *L_part;                                    // 640 words of 32 bits from the caller for lora7_seek(), 160 for lora_seek()
 static bool lora_always(void) { return true; }
 static bool lora_seek(int32_t *pos, int c16, lora_pkt_t *o, bool (*fits)(const lora_pkt_t *)) {
-    static uint16_t part[5][64]; uint32_t sum[64] = {0}; memset(part, 0, sizeof part); lora_offset(0, L_n); L_rot = 0;
+    uint16_t (*const part)[64] = (uint16_t (*)[64])L_part; uint32_t sum[64] = {0}; memset(L_part, 0, 2 * 5 * 64); lora_offset(0, L_n); L_rot = 0;
     uint32_t top = 0; int at = 0, up = 0, age = 0; const int32_t end = (L_n - 8) * 13; int n = 0;
     for (int32_t t = *pos; t + 21 * SYM < end; t += 2 * SYM, n++) {
         lora_fetch(t, true); lora_fft(); uint32_t v[64], e = 0, m = 0; int b = 0; uint16_t *old = part[n % 5];
@@ -317,7 +348,7 @@ static bool lora_seek(int32_t *pos, int c16, lora_pkt_t *o, bool (*fits)(const l
             const int32_t s = s0 + (bm + alt[a]) * SYM; int err; if (s < 40 || s + 21 * SYM > end) continue;
             if (lora_track(s + 9 * SYM / 4, c16, o, &err, NULL) && lora_repair(o, lora_always, fits)) { o->sfd = s - err * CHIP / 16; o->cfo16 = c16; *pos = s + 26 * SYM; return true; }
         }
-        top = 0; age = 0; memset(sum, 0, sizeof sum); memset(part, 0, sizeof part); L_rot = 0; lora_offset(0, L_n);
+        top = 0; age = 0; memset(sum, 0, sizeof sum); memset(L_part, 0, 2 * 5 * 64); L_rot = 0; lora_offset(0, L_n);
     }
     return false;
 }

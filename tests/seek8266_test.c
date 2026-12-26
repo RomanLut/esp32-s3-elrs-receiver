@@ -31,7 +31,7 @@ static void air(const uint8_t p[2][8], double first, double off, double amp, dou
 static bool fits(const lora_pkt_t *o) { return ((o->init ^ 0x1200) & 0x3f00) == 0; }           // as good(): the packet number is not known yet
 static bool exact(const lora_pkt_t *o) { return o->init == 0x1200; }      // as fix_fits(): a lost link at its old place, only the next number fits
 int main(void) {
-    enum { TRIES = 300 }; int bad = 0; L_buf = rec; L_n = N;
+    enum { TRIES = 300 }; int bad = 0; static uint16_t part[5 * 64]; L_part = part; L_buf = rec; L_n = N;
     for (int m = 0; m < 2; m++) for (int lvl = 0; lvl < 6; lvl++) {
         static const double amp[6] = {40, 10, 7, 5.9, 5, 0}; int found[4] = {0}, wrong[4] = {0}; L_mirror = m;                        // noise 7 as measured at the highest gain
         for (int i = 0; i < TRIES; i++) {

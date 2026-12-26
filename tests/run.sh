@@ -13,6 +13,8 @@ chip -I../firmware-esp8266 drift8266_test.c      # a crystal that warms up, pack
 chip -I../firmware-esp8266 doubt8266_test.c      # wrong packets with a right checksum
 chip -I../firmware-esp8266 weak8266_test.c       # at the edge of the range
 chip -I../firmware-esp8266 seek8266_test.c       # how weak a lost link is found again
+chip -I../firmware-esp8266 slow8266_test.c       # 150 Hz, 100 Hz Full, 50 Hz
+chip -I../firmware-esp8266 fast8266_test.c       # 500 Hz, 333 Hz Full
 chip -DCHIP_C3 -I../firmware-c3/main/targets/esp32c3 chips_test.c
 chip -finstrument-functions -I../firmware-c3/main/targets/esp32c3 c3_run_test.c      # its receiver loop with a made-up radio, 15 s
 chip -I../firmware-classic/main/elrs -I../firmware-classic/main/targets/esp32 chips_test.c ../firmware-classic/main/elrs/elrs_lora.c

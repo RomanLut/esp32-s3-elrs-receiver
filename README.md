@@ -21,7 +21,7 @@ to F1000, LoRa and FLRC; the classic ESP32 and the ESP32-C3 at 250 and 500 Hz.
 | ESP32-S3, same room | 234 | 430 (468 when only listening) | yes |
 | Classic ESP32, same room | 234 | 435 | yes |
 | ESP32-C3, one floor away | 233 | 463 (listening) | yes, at 250 Hz |
-| ESP8266, same room | 234 | not supported | yes, at 250 Hz |
+| ESP8266, same room | 234 | yes, see [below](#build-and-use) | yes, at 6 rates |
 
 Outdoors, ESP32-S3 with its stock antenna and the Boxer at 25 mW, 250 Hz, telemetry 1:16: **201 m, both directions, never lost** (one walk, clear view
 from a small hill, close to a best case). [Details](#outdoors). Range has been measured at 250 Hz only.
@@ -143,7 +143,7 @@ The lowest half second was 214 packets/s and the longest time without a confirma
   It finds the rate (250 or 500 Hz) by itself, follows the telemetry ratio and confirms uplink data, so the radio's ELRS Lua
   script works normally. Model Match (`MODEL n`) is written but not tested on the classic.
   The classic sends demo telemetry: a moving battery voltage and a flight mode text.
-- **ESP8266EX** ([firmware-esp8266](firmware-esp8266)), **a demonstration that gets no more work or tests**; one core at 160 MHz without floating point: **a two-way link at 250 Hz**. While
+- **ESP8266EX** ([firmware-esp8266](firmware-esp8266)), a demonstration; the branch `esp01crsf` makes a receiver with a CRSF output from it, for six packet rates, [see below](#build-and-use). This paragraph is about the first version. One core at 160 MHz without floating point: **a two-way link at 250 Hz**. While
   replying for one minute it received 234 packets/s, sent 890 of 891 planned replies, and the Boxer confirmed 324 of 344 data replies. Listening for one minute it decoded 13958 of
   about 13959 packets from the same Boxer (250 Hz), with no bad CRC. A measuring unit in its radio adds up samples in hardware, which
   leaves 1.25 MS/s to process; an integer decoder needs 1.9 of the 4 ms per packet. It reads only the 64 data bits, not the error
@@ -242,22 +242,44 @@ for 15 seconds each. A hardware watchdog restarts the chip if a reply hangs.
 **ESP8266** (demonstration only, no longer developed; 4 MB flash, USB serial at 921600 baud). Needs the Arduino ESP8266 core 3.1.2; arduino-cli example:
 
 ```
-arduino-cli compile -b esp8266:esp8266:generic:xtal=160,eesz=4M,ip=lm2f firmware-esp8266
-arduino-cli upload  -b esp8266:esp8266:generic:xtal=160,eesz=4M,ip=lm2f -p /dev/ttyUSB0 firmware-esp8266
+arduino-cli compile -b esp8266:esp8266:generic:xtal=160,eesz=4M,ip=lm2f,mmu=4816 firmware-esp8266
+arduino-cli upload  -b esp8266:esp8266:generic:xtal=160,eesz=4M,ip=lm2f,mmu=4816 -p /dev/ttyUSB0 firmware-esp8266
 ```
 
 `BIND <your binding phrase>` stores the binding, `RUN 60` listens for 60 seconds and prints the packet counts and the last stick
 positions, `BIND -` forgets the binding. `TXON` before `RUN` turns telemetry replies on for that one run (at most 60 seconds). The sampling speed depends on the compiled loop, so `RUN` checks it first and
 reports an error if it is off.
 
-**CRSF output of the ESP8266** (branch `esp01crsf`; 250 Hz only): bound, the chip works as a receiver from power-on and puts CRSF (420000 baud) on its TX pin
+**The ESP8266 as a receiver** (branch `esp01crsf`). It works at **all LoRa packet rates of ELRS 4 at 2.4 GHz: 500, 333 Full, 250, 150, 100 Full and 50 Hz**, and finds out by itself which one the
+radio uses, also when it is changed while the link is up, and at every telemetry ratio. The rates F1000, F500, D500 and D250 do not work: they are not LoRa, and their signal is wider than what the chip samples.
+
+Measured on an ESP-01S beside the transmitter (10 mW, in a closed metal case), channel packets per second received of sent, telemetry on:
+
+| Rate | Channels | Received of sent, ratio 1:4 | Received of sent, ratio 1:2 |
+|---|---|---|---|
+| 500 Hz | 4 + switches | 368 of 375 | 246 of 250 |
+| 333 Hz Full | 8 or 16 | 240 of 250 | 158 of 167 |
+| 250 Hz | 4 + switches | 186.6 of 187.5 | 124.5 of 125 |
+| 150 Hz | 4 + switches | 110.7 of 112.5 | 73.7 of 75 |
+| 100 Hz Full | 8 or 16 | 73.5 of 75 | 49.9 of 50 |
+| 50 Hz | 4 + switches | 37.4 of 37.5 | 24.9 of 25 |
+
+The radio confirmed over 99 % of the telemetry packets. From power-on to the first channels it takes, when the rate is the one used last, mostly 2.7 s at 150 Hz (40 starts: 1 to 7 s) and at 50 Hz (9 starts: 2.5 to 9 s),
+1.4 s at 250 Hz (10 starts: up to 2.7 s) and 1.1 s at 333 Hz Full (10 starts: up to 2.1 s). After a change of the rate it takes 1 to 4 s at 250 Hz and faster, up to 7 s at 150 and 100 Hz and up to 16 s at 50 Hz: there the
+transmitter comes back to a channel only every 3.2 s, and as in every ELRS receiver no channels come out before a SYNC packet, which is sent on one channel only. So change the rate on the ground.
+
+A slower rate reaches further: each step from 500 to 250 to 150 to 50 Hz needs about 3 dB less signal, 100 Hz Full about as much as 150 Hz, 333 Hz Full as much as 500 Hz. That is computed, and it fits a comparison in one room with the receiver made less sensitive on purpose: at the same
+setting nothing came through at 500, 333 and 250 Hz, half of the packets at 150 Hz, 42 % at 100 Hz Full and two thirds at 50 Hz. The Full rates carry 8 channels in full
+resolution, or 16 when the radio's switch mode is 16ch. For range, take 150 or 50 Hz.
+
+**CRSF output:** bound, the chip works as a receiver from power-on and puts CRSF (420000 baud) on its TX pin
 (GPIO1). Connect it to the RX pin of the flight controller's UART. On an ESP-01S nothing else is needed but 3.3 V and ground. No channels come out before the
 transmitter's first SYNC packet, nor when packets stop (that is the failsafe); the link statistics then say 0 %. The signal strength is
 a rough estimate, the signal-to-noise ratio is not measured (0).
 
 **Telemetry to the radio** is on as delivered: **the chip then transmits** in the telemetry slots of its own transmitter, with about 100 mW: its 3.3 V supply has to stand those short bursts. Connect the TX pin of the
-flight controller's UART to the RX pin (GPIO3), 3.3 V. The newest CRSF frame of every type goes to the radio, about 300 bytes per second at telemetry ratio 1:4 and
-half of that at 1:8. `TLM OFF` turns it off (stored), then the chip only listens; `TLM ON` turns it on again. Settings and messages from the radio's Lua script do
+flight controller's UART to the RX pin (GPIO3), 3.3 V. The newest CRSF frame of every type goes to the radio, at 250 Hz about 300 bytes per second at telemetry ratio 1:4 and
+half of that at 1:8; other rates in proportion. `TLM OFF` turns it off (stored), then the chip only listens; `TLM ON` turns it on again. Settings and messages from the radio's Lua script do
 not reach the flight controller. Its harmonics have not been measured, and the correction that keeps the carrier leak low is from another board.
 To get the commands back, send `?` within 1.5 seconds after power-on (921600 baud), or three lines `STOP` at 420000 baud while it runs. `CRSF 20` puts it out for 20 seconds and prints
 a summary, `CRSF OFF` and `CRSF ON` set whether it starts at power-on (stored).
@@ -267,8 +289,8 @@ as a flight controller would.
 
 **Range of the ESP8266.** The gain follows the distance. Damaged packets are repaired with the redundancy that ELRS sends, and a second try weighs all values of each symbol. A
 packet that the redundancy does not confirm only moves the sticks, close to where they were, never switches or the arm switch. A lost link is looked for at its old place in
-the hop sequence. The weakest usable signal is about -102 dBm (+-3), a few dB behind a receiver with a LoRa chip. On 1198 packets recorded at the edge of the range 83 % could be decoded.
-Not tested: a real flight controller, failsafe in flight, telemetry ratio 1:2 on the air.
+the hop sequence. The weakest usable signal is about -102 dBm (+-3), a few dB behind a receiver with a LoRa chip. On 1198 packets recorded at the edge of the range 83 % could be decoded (all this at 250 Hz).
+Not tested: a real flight controller, failsafe in flight, the range at other rates outdoors (only computed and compared in one room).
 
 **Update over the serial port**: `python3 tools/update.py PORT firmware.bin`, without the boot button. Keep the power on until it says that it is done: a power
 failure while the new version is copied into place leaves a chip that needs the boot button and a serial flash.

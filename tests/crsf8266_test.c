@@ -15,6 +15,7 @@ static uint8_t out[64], in_q[256], uid4 = 0x12, uid5 = 0x35; static int out_n, t
 #define USTXC 16
 #define USS(u) ((uint32_t)tx_used << USTXC | (uint32_t)(in_n - in_at))
 #define USF(u) (*(in_at < in_n ? &in_q[in_at++] : &out[out_n < 64 ? out_n++ : 63]))
+enum { RING = 512 }; static uint8_t ring[RING]; static uint32_t ring_in, ring_out;        // what a long recording took from the serial input
 #include "crsf.h"
 #define CHECK(x) do { if (!(x)) { bad++; printf("FAILED  line %d: %s\n", __LINE__, #x); } } while (0)
 static bool frame(int type) { return out_n >= 4 && out[0] == 0xC8 && out[1] == out_n - 2 && out[2] == type && crsf_crc8(out + 2, out_n - 3) == out[out_n - 1]; }
@@ -28,6 +29,12 @@ static bool send(uint8_t *p, int n) {
 static bool rc(int n, int a, int b, int c, int d, int sw) {
     uint8_t p[8] = {0}; const uint64_t v = (uint64_t)a | (uint64_t)b << 10 | (uint64_t)c << 20 | (uint64_t)d << 30; for (int i = 0; i < 5; i++) p[1 + i] = (uint8_t)(v >> 8 * i);
     p[6] = (uint8_t)sw; return send(p, n);
+}
+// A 13-byte packet of a Full mode in 16-channel mode: eight channels at the value v (0 to 1023), 1 to 8 or with upper 9 to 16, and channel 5 (arm) apart.
+static bool doubtful; static int full_arm = -1;                                                    // the arm bit; -1: as channel 5
+static bool full(int n, bool upper, int v, int arm) {
+    uint8_t p[13] = {(uint8_t)(1 << 3 | upper << 6 | (full_arm < 0 ? arm > 512 : full_arm) << 7)}; for (int k = 0; k < 8; k++) { const int x = k == 4 && !upper ? arm : v; for (int b = 0; b < 10; b++) if (x >> b & 1) p[1 + (k * 10 + b) / 8] |= (uint8_t)(1 << (k * 10 + b) % 8); }
+    full_to_short(p, n, seed); C.now = n * 10000ll; out_n = 0; record_frame(&H, p, n, C.now, seed, uid4, uid5, hop, -60, 20, 0); (void)crsf_packet(p, n, hop, doubtful); return frame(0x16);
 }
 static bool centre(int n) { return rc(n, 512, 512, 0, 512, 0); }
 static bool sync(int n, int place, int rate, int mode, int model) { uint8_t p[8] = {2, (uint8_t)place, (uint8_t)n, (uint8_t)rate, (uint8_t)mode, uid4, (uint8_t)(uid5 ^ (~model & 63)), 0}; return send(p, n); }
@@ -78,6 +85,23 @@ int main(void) {
     running(1700); CHECK(centre(1701)); sync(1703, hop, 27, RATIO4, OFF); sync(1706, hop, 27, RATIO4, OFF); fixed = true; CHECK(!centre(1707)); fixed = false; CHECK(centre(1709));
     // STOP does nothing while armed
     running(1800); for (n = 1801; n < 1812; n++) if (n & 3) (void)rc(n, 512, 512, 0, 512, 128); hear("STOP\nSTOP\nSTOP\n", 15); CHECK(!C.stop); for (; n < 1824; n++) if (n & 3) (void)centre(n); hear("STOP\nSTOP\nSTOP\n", 15); CHECK(C.stop); running(1300); CHECK(centre(1301));
+    // 16 channels in a Full mode: every second packet has channels 9 to 16. After a loss none of those may send the sticks and the arm switch from before it
+    rp = &elrs_rates[2]; start(20); for (n = 21; n < 30; n++) CHECK(!full(n, n & 1, 700, 1000)); sync(30, hop, 23, RATIO4 | 1, OFF); CHECK(C.known && C.hybrid);
+    for (n = 31; n < 40; n++) (void)full(n, n & 1, n & 1 ? 300 : 700, 1000);
+    CHECK(full(40, false, 700, 1000) && chan(0) == 1400 && chan(4) == 2000 && chan(8) == 600); CHECK(full(41, true, 301, 0) && chan(0) == 1400 && chan(8) == 602); CHECK(!full(61, true, 302, 0));      // alone they do not keep the output going
+    relock(100); sync(101, hop, 23, RATIO4 | 1, OFF); CHECK(!full(102, false, 200, 0)); CHECK(!full(103, true, 303, 0)); CHECK(full(104, false, 200, 0)); CHECK(full(106, false, 200, 0) && chan(0) == 400 && chan(4) == 0); CHECK(full(107, true, 304, 0) && chan(4) == 0 && chan(8) == 608);
+    full_arm = 0; CHECK(!full(108, false, 200, 1000)); CHECK(full(110, false, 200, 0) && chan(4) == 0); CHECK(!full(112, false, 200, 1000)); CHECK(full(114, false, 200, 1000) && chan(4) == 2000);       // channel 5 alone, without the arm bit, waits for a second packet too
+    CHECK(!full(116, false, 200, 490) && !full(118, false, 200, 500)); CHECK(full(120, false, 200, 505) && chan(4) == 1010); CHECK(!full(122, false, 200, 490)); CHECK(full(124, false, 200, 490) && chan(4) == 980);      // a small step over the middle too
+    CHECK(!full(126, false, 200, 1000)); for (n = 128; n < 146; n += 2) CHECK(full(n, false, 200, 490)); CHECK(!full(146, false, 200, 1000)); CHECK(full(148, false, 200, 490) && chan(4) == 980);      // an old wish does not count
+    CHECK(!full(150, false, 210, 1000)); doubtful = true; CHECK(full(151, false, 205, 1000) && chan(0) == 410 && chan(4) == 980); doubtful = false; CHECK(full(152, false, 200, 1000) && chan(4) == 2000); full_arm = -1;
+    // 12 channels: every packet has the sticks, every second one channels 9 to 12 instead of 5 to 8. After a loss none of those may send the arm switch from before it
+    start(200); sync(201, hop, 23, RATIO4, OFF); CHECK(C.known && !C.hybrid); full_arm = 1; for (n = 202; n < 212; n++) (void)full(n, false, 300, 1000); CHECK(full(212, true, 300, 0) && chan(4) == 2000);
+    relock(300); sync(301, hop, 23, RATIO4, OFF); full_arm = 0; for (n = 302; n < 320; n++) CHECK(!full(n, true, 300, 0)); CHECK(!full(320, false, 300, 0)); CHECK(full(321, false, 300, 0) && chan(4) == 0); CHECK(full(322, true, 300, 0) && chan(4) == 0);
+    for (n = 323; n < 354; n++) CHECK(full(n, true, 300, 0));
+    CHECK(!full(354, true, 300, 0)); CHECK(!full(355, false, 300, 0)); CHECK(!full(356, true, 300, 0)); CHECK(full(357, false, 300, 0) && full(358, true, 300, 0));      // and not for long without a packet that has it; then two of those are needed again
+    for (n = 359; n < 366; n++) sync(n, hop, 23, RATIO4, OFF);
+    CHECK(!full(366, false, 300, 1000)); doubtful = true; CHECK(!full(367, false, 300, 1000)); doubtful = false; full_arm = -1;      // a packet that was not taken does not open the way for a doubtful one
+    rp = &elrs_rates[0]; start(1200); running(1300);
     // full buffer: whole frame dropped and not counted
     { const unsigned f = C.frames; const int64_t t = C.rc_us; tx_used = 110; CHECK(!centre(1302) && !out_n && C.full == 1 && C.frames == f && C.rc_us == t); tx_used = 0; }
     // STOP three times without anything between; not once inside a good CRSF frame (GPS)

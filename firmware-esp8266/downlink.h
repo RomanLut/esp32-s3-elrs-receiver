@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Telemetry to the radio: takes CRSF frames from the flight controller and cuts them into pieces of 5 bytes, one per reply (reply.h sends them).
+// Telemetry to the radio: takes CRSF frames from the flight controller and cuts them into pieces of 5 bytes (10 in the Full modes), one per reply (reply.h sends them).
 // The transmitter confirms a piece by flipping a bit in its control packets. No hardware here; also builds on a PC (tests/).
 #pragma once
 #include "telemetry.h"
@@ -7,7 +7,7 @@
 enum { DL_TYPES = 12, DL_RESTART = 40, DL_STATS_US = 500000 };      // frames waiting; unconfirmed pieces until the message starts again; us between two link reports
 typedef struct { uint8_t len, fresh, f[64]; } dl_frame_t;
 static struct {
-    dl_frame_t q[DL_TYPES]; uint8_t next, in[64], frame[64], prev; int in_n, len, state, missed; int32_t sent_slot; bool wait, demo; int64_t stats_us, demo_us;
+    dl_frame_t q[DL_TYPES]; uint8_t next, in[64], frame[64], prev; uint8_t piece[10]; int in_n, len, state, missed; int32_t sent_slot; bool wait, demo; int64_t stats_us, demo_us;
     unsigned heard, replaced, pieces, acks, messages, restarts;
 } D;
 // The newest frame of every type waits here. Speeds, temperatures and cells (0x0C to 0x0E) have one place per source.
@@ -22,7 +22,7 @@ static void dl_put(const uint8_t *f, int n) {
     D.replaced += D.q[at].fresh; memcpy(D.q[at].f, f, (size_t)n); D.q[at].len = (uint8_t)n; D.q[at].fresh = 1;
 }
 // One byte from the flight controller. Frame borders come from the length byte and the checksum only; after a bad one the search goes on at the next byte.
-static void dl_byte(uint8_t b) {
+static void HOT dl_byte(uint8_t b) {
     D.in[D.in_n++] = b;
     while (D.in_n) {
         const uint8_t a = D.in[0]; const bool start = a == 0xC8 || a == 0xEA || a == 0xEC || a == 0xEE || a == 0x00;
@@ -36,7 +36,7 @@ static void dl_byte(uint8_t b) {
 }
 // Made-up values for RUN, without a flight controller. Even messages: battery, moving 7.0 ... 8.4 V. Odd ones: flight mode text.
 static void dl_demo(int64_t now) {
-    static unsigned count; static const char *const text[] = {"villimikko", "bare ESP32", "no LoRa IC", "250Hz ELRS"};
+    static unsigned count; static const char *const text[] = {"villimikko", "bare ESP32", "no LoRa IC", "bare chip"};
     if (now - D.demo_us < 300000) return;
     const unsigned step = count / 2 % 28; const uint8_t battery[8] = {0, (uint8_t)(70 + (step < 14 ? step : 28 - step)), 0, 0, 0, 0, 0, 77}; const char *s = text[count / 2 % 4]; D.demo_us = now;
     D.len = count++ & 1 ? frame_crsf(0x21, (const uint8_t *)s, (int)strlen(s) + 1, D.frame) : frame_crsf(0x08, battery, 8, D.frame);
@@ -51,7 +51,8 @@ static void dl_load(int64_t now) {                 // the next message, each typ
 // New link: the transmitter may have been restarted, so the message starts again. Slot numbers and times start again too.
 static void dl_link(void) { D.wait = false; D.state = D.missed = 0; D.sent_slot = -1; D.stats_us = D.demo_us = -1000000000; }
 // Pieces are numbered 1, 2, ... and 0 for the last. The transmitter never takes piece 0 first, so there are always at least two.
-static int dl_parts(void) { const int n = (D.len + 4) / 5; return n < 2 ? 2 : n; }
+static int dl_size(void) { return rp->nb == 13 ? 10 : 5; }
+static int dl_parts(void) { const int n = (D.len + dl_size() - 1) / dl_size(); return n < 2 ? 2 : n; }
 // What the reply in `slot` carries: the number of a piece, or -1 for the link report.
 static int dl_plan(const history_t *h, int32_t slot, int64_t now) {
     // Only a control packet from after our reply tells whether it arrived. Without one (often at telemetry ratio 1:2, where the packet just before a reply is
@@ -67,7 +68,8 @@ static int dl_plan(const history_t *h, int32_t slot, int64_t now) {
 }
 // Turns the link report from prepare_stats() into a data packet with this piece.
 static void dl_packet(uint8_t pkt[8], int piece, int32_t slot, unsigned base) {
-    const uint8_t confirm = pkt[1] & 128; const int at = 5 * (piece ? piece - 1 : dl_parts() - 1), left = D.len - at;
-    memset(pkt, 0, 8); pkt[0] = 1; pkt[1] = (uint8_t)(piece | confirm); if (left > 0) memcpy(pkt + 2, D.frame + at, (size_t)(left < 5 ? left : 5));
+    const uint8_t confirm = pkt[1] & 128; const int size = dl_size(), at = size * (piece ? piece - 1 : dl_parts() - 1), left = D.len - at;
+    memset(D.piece, 0, sizeof D.piece); if (left > 0) memcpy(D.piece, D.frame + at, (size_t)(left < size ? left : size));
+    memset(pkt, 0, 8); pkt[0] = 1; pkt[1] = (uint8_t)(piece | confirm); memcpy(pkt + 2, D.piece, 5);        // a Full reply takes all of D.piece
     const unsigned crc = elrs_crc14(pkt, 7, base ^ (slot & 255)); pkt[0] = (uint8_t)(1u | (crc >> 8) << 2); pkt[7] = (uint8_t)crc;
 }
