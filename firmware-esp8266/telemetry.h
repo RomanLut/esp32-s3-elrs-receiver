@@ -88,6 +88,9 @@ static void uplink_data(history_t *h, unsigned index) {
     else return;                                                                // repeat of a piece we already have
     h->ul_confirm = !h->ul_confirm; h->ul_count++;
 }
+// "Enable Rx WiFi" in the radio's Lua script: a message of the single byte 0x0E (MSP_ELRS_SET_RX_WIFI_MODE). The radio sends it as piece 1 until that is confirmed, then piece 0.
+// So after such a piece the next one has to be that again (without telemetry nothing is confirmed) or the end; in a longer message piece 2 follows. For good data packets only.
+static bool wifi_message(unsigned index, uint8_t first) { static bool begun; const bool was = begun; begun = index == 1 && first == 0x0E; return was && (begun || index == 0); }
 static uint32_t slot_pos[16];           // packets received per position in the telemetry cycle (ratios up to 1:16)
 static void HOT record_frame(history_t *h, const uint8_t p[8], int32_t slot, int64_t stamp,
                          unsigned base, uint8_t uid4, uint8_t uid5, int expected_index,

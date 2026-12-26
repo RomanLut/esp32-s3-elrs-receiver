@@ -8,6 +8,7 @@ chip() { gcc -O2 -Wall -Wno-unused-function -Wno-unused-variable "$@" -o "$out/c
 chip -DCHIP_8266 -I../firmware-esp8266 chips_test.c
 chip -I../firmware-esp8266 crsf8266_test.c
 chip -I../firmware-esp8266 downlink8266_test.c
+chip -I../firmware-esp8266 wifi8266_test.c      # the radio's "Enable Rx WiFi"
 chip -I../firmware-esp8266 agc8266_test.c
 chip -I../firmware-esp8266 drift8266_test.c      # a crystal that warms up, packets that come early and late
 chip -I../firmware-esp8266 doubt8266_test.c      # wrong packets with a right checksum

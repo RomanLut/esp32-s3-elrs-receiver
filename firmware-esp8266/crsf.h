@@ -2,7 +2,7 @@
 // CRSF output for a flight controller, 420000 baud on the TX pin (GPIO1), from the power-on when bound.
 // The link is followed with interrupts off, so frames go straight into the UART's 128-byte buffer: 26 bytes per control packet, 14 for the link statistics.
 // Channels go out with every control packet that counts (rcout.h) and stop when packets stop: that is the failsafe. The link statistics go on with 0 %.
-// Telemetry comes in on the RX pin (GPIO3), same speed, and goes to the radio in its telemetry slots (downlink.h, reply.h), unless TLM OFF.
+// Telemetry comes in on the RX pin (GPIO3), same speed, and goes to the radio in its telemetry slots (downlink.h, reply.h), unless telemetry is off.
 #pragma once
 #include "downlink.h"
 #define CRSF_BAUD 420000
@@ -10,6 +10,7 @@ enum { CRSF_QUIET = 500000, CRSF_SEARCH = 20000000 };      // us until 0 %; us
 static struct {
     bool on, stop, sure, known, hybrid, fresh; uint8_t power; int lock_n, sticks_n, five, five_n, five_wait, five_wait_n; uint16_t chan[CHANNELS]; gate_t gate; link_info_t link;
     int64_t base, now, link_us, lost_us, rc_us, first_us; int stop_at, stops; unsigned frames, links, full, locks, gaps, in_full; uint32_t gap_max;
+    int64_t wifi_us; bool wifi_ask;      // when to open the web page (web.h); the radio asked for it
 } C;
 static uint32_t lock_ms, sure_ms;                        // when the link was found, and confirmed
 static bool HOT crsf_put(const uint8_t *f, int n) {
@@ -17,13 +18,17 @@ static bool HOT crsf_put(const uint8_t *f, int n) {
     while (n--) USF(0) = *f++;
     return true;
 }
-// Three lines "STOP" in a row and nothing between them, at 420000 baud, lead back to the commands. Once could also be part of a CRSF frame.
+#if defined(ARDUINO) && !defined(BENCH)
+static inline void crsf_hear(uint8_t) {}                 // no commands
+#else
+// BENCH: three lines "STOP" in a row and nothing between them, at 420000 baud, lead back to the commands. Once could also be part of a CRSF frame.
 static void crsf_hear(uint8_t b) {
     if (C.chan[4] > 992) { C.stop_at = C.stops = 0; return; }       // never while armed
     if (!C.stop_at && (b == '\n' || b == '\r')) return;
     if (b == "STOP\n"[C.stop_at]) { if (++C.stop_at == 5) { C.stop_at = 0; if (++C.stops == 3) C.stop = true; } }
     else { C.stops = 0; C.stop_at = b == 'S'; }
 }
+#endif
 static void HOT crsf_in(uint8_t b) { crsf_hear(b); dl_byte(b); }
 // The buffer holds 128 bytes, 3 ms at full speed, and one slot is 4 to 20 ms: call this several times per slot. Long recordings and the replies empty it into `ring` meanwhile.
 static void HOT_CALL crsf_listen(void) {

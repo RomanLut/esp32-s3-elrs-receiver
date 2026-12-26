@@ -1,0 +1,22 @@
+{
+	"folders": [
+		{
+			"name": "ESP-01S firmware",
+			"path": "firmware-esp8266"
+		},
+		{
+			"name": "Root",
+			"path": "."
+		}
+	],
+	"settings": {
+		"files.associations": {
+			"*.h": "cpp",
+			"*.ino": "cpp"
+		},
+		"search.exclude": {
+			"**/build": true,
+			"**/__pycache__": true
+		}
+	}
+}

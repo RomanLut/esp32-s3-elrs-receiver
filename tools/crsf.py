@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Shows the CRSF output of a receiver (420000 baud): python3 tools/crsf.py PORT [seconds]. Needs pyserial.
 --telemetry: play a flight controller too, with made-up battery, GPS, attitude, height and flight mode values that change slowly.
---stop: leave the ESP8266 receiver's CRSF mode afterwards, so that it takes commands again at 921600 baud."""
+--stop: (only the esp01s_bench firmware) leave the ESP8266 receiver's CRSF mode afterwards, so that it takes commands again at 921600 baud."""
 import struct
 import sys
 import time

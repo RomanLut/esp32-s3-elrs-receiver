@@ -3,6 +3,7 @@
 // While it follows the link, interrupts are off. CRSF output for a flight controller: crsf.h. An experiment, not for flying.
 // The IQ estimator registers (0x6000057C, 0x600005DC, 0x600005E0), tuning and gain calls come from ESP-AnalogRadio
 // (kaboom748, GPL-3.0) and ESP8266_2.4GHz_SSB_TRX (SP8ESA, MIT). The hop sequence and CRC seed follow ExpressLRS 4.0 (GPL-3.0).
+// Settings and firmware update: a web page (web.h). The commands below are only in the BENCH build.
 // Commands, 921600 baud: BIND <binding phrase> | UID <12 hex digits> | BIND - (forget) | RUN [seconds] [threshold] | G rf vga (gain) | ?
 // DIAG [seconds] [threshold] [channel] (250 Hz only: list every packet heard) | OFS lo hi (accepted frequency offset) | VER 3 or 4 (ExpressLRS version; 3: only RUN and DIAG, only with Wide switches, untested) | BOOT (flash mode, power cycle afterwards)
 // TLM ON or TLM OFF (in CRSF: telemetry from the flight controller to the radio, stored; ON as delivered. OFF: nothing is transmitted)
@@ -17,6 +18,11 @@ extern "C" {
 void set_rf_freq_offset(int xtal, int mhz, int off); void ram_rfpll_set_freq(int mhz, int xtal, int off, uint8_t *div); extern void *const *g_phyFuns; 
 extern uint8_t chip6_phy_init_ctrl[];
 }
+#ifdef BENCH
+#define SAY(...) Serial.printf(__VA_ARGS__)
+#else
+#define SAY(...) do {} while (0)                          // the serial line belongs to the flight controller
+#endif
 #define HOT IRAM_ATTR
 #define HOT_CALL IRAM_ATTR __attribute__((noinline))     // called from follow(), which is in the flash: merged into it, a function would be there too
 #define HOTTEST IRAM_ATTR __attribute__((noinline, optimize("O3")))     // the decoder has to finish between two packets
@@ -301,11 +307,18 @@ static int rate_pick(unsigned longs) {
     if (last >= 0 && turn % 3) return last;
     static const uint8_t first[4] = {0, 1, 3, 4}; do other = (other + 1) & 3; while (last >= 0 && (first[other] == last || first[other] == rate_twin(last))); return first[other] == 1 ? 1 + (both++ & 1) : first[other];      // at SF5 lora5_find() tries both sizes
 }
+// The radio asks for the web page. Half a second later, so that the radio still gets its confirmation. Never while armed.
+static void wifi_wish(const uint8_t *p) {
+#ifndef BENCH
+    if (!wifi_message(p[1] & 127, L_nb == 13 ? full_packet[1] : p[2]) || C.wifi_ask || !C.on || !C.sure || H.armed || C.chan[4] > 992) return;
+    C.wifi_ask = true; C.wifi_us = C.now + 500000;
+#endif
+}
 static void follow(int seconds) {
     memset(&F, 0, sizeof F); bool locked = false; prep(8);
     const uint32_t ps = xt_rsil(15); uint64_t used = 0; uint32_t mark = cyc();     // 32-bit cycle counter: add it up in pieces, in units of 1024 cycles
     uint64_t total = seconds ? (uint64_t)seconds * 156250u : ~0ull;       // 0: without end
-#define TICK() do { const uint32_t c_ = cyc(); used += (c_ - mark) >> 10; mark += (c_ - mark) & ~1023u; if (C.on) { crsf_tick((int64_t)used * 32 / 5); if (C.stop) total = 0; } } while (0)
+#define TICK() do { const uint32_t c_ = cyc(); used += (c_ - mark) >> 10; mark += (c_ - mark) & ~1023u; if (C.on) { crsf_tick((int64_t)used * 32 / 5); if (C.now >= C.wifi_us) C.stop = true; if (C.stop) total = 0; } } while (0)
     while (used < total) {
         if (C.on && C.now - C.lost_us > CRSF_SEARCH) break;               // crsf_run() sets the radio up again
         // 1. wait on one channel for a packet (not 40, the sync channel: hardly any normal packets were seen there)
@@ -411,7 +424,7 @@ static void follow(int seconds) {
 #endif
                 if (v) {
                     bool unclear = false; if (!got && !locked) for (int k = 0; k < places; k++) unclear |= k != at && seq[place[k]] == seq[idx];
-                    got += !unclear; miss = 0; wv++; fine += drift / 4; c16 = (fine + 128) >> 8; F.cfo = c16; if (locked) { const int dev = ((perf >> 6) - R.slot) * 4096; again_dev = again && again_rate == rate_n ? again_dev + (dev - again_dev) / 256 : dev; again = true; again_rate = rate_n; again_c = c16 << (8 - L_sf); again_perf = perf; if (C.sure && !(F.valid & 511)) again_keep(); } if (locked) { F.valid++; F.sync += (o.p[0] & 3) == 2; if ((o.p[0] & 3) == 0) memcpy(last_rc, o.p, 8); note(o.p, n, idx, doubt); if (C.on && !crsf_packet(o.p, n, idx, doubt)) miss = 9999; if (C.sure) rate_keep(); }
+                    got += !unclear; miss = 0; wv++; fine += drift / 4; c16 = (fine + 128) >> 8; F.cfo = c16; if (locked) { const int dev = ((perf >> 6) - R.slot) * 4096; again_dev = again && again_rate == rate_n ? again_dev + (dev - again_dev) / 256 : dev; again = true; again_rate = rate_n; again_c = c16 << (8 - L_sf); again_perf = perf; if (C.sure && !(F.valid & 511)) again_keep(); } if (locked) { F.valid++; F.sync += (o.p[0] & 3) == 2; if ((o.p[0] & 3) == 0) memcpy(last_rc, o.p, 8); note(o.p, n, idx, doubt); if (C.on && !crsf_packet(o.p, n, idx, doubt)) miss = 9999; if (C.sure) { rate_keep(); if (!C.wifi_ask) C.wifi_us = INT64_MAX; } if ((o.p[0] & 3) == 1 && !doubt) wifi_wish(o.p); }
                     int e = abs(fr) > 160 ? 0 : fr * 12; if (e > 300) e = 300; if (e < -300) e = -300;   // cycles: tone high = we are late
                     // Some transmitters send single packets 17 us late (fr about 222): not followed. But when the search caught just such a packet, all the
                     // others are off and nothing would ever correct it: the link then drifts away and is lost. So three in a row mean that we are off.
@@ -468,27 +481,40 @@ static void link_from_uid(const uint8_t *u) {
 static int g_rf = 4, g_vga = 4;
 static void radio() { hop_table(); wifi_set_channel(7); delay(40); set_rf_freq_offset(chip6_phy_init_ctrl[1], 2442, -1638); gain(g_rf, g_vga); }     // right before listening: the Wi-Fi code changes the gain
 static bool sampling() {                                 // the recording loop must take 128 cycles per sample
-    if (!buf) { Serial.printf("ERR no memory\n"); return false; }
+    if (!buf) { SAY("ERR no memory\n"); return false; }
     prep(8); const uint32_t ps = xt_rsil(15); (void)record(50, 0, 5); const uint32_t t = record(4000, 0, 5); xt_wsr_ps(ps); const uint32_t c100 = t / 40;      // cycles per sample * 100
     if (c100 >= 12790 && c100 <= 12810) return true;
-    Serial.printf("ERR %u.%02u cycles per sample, 128 needed: compiled differently?\n", c100 / 100, c100 % 100); return false;
+    SAY("ERR %u.%02u cycles per sample, 128 needed: compiled differently?\n", c100 / 100, c100 % 100); return false;
 }
 #ifdef BENCH
 #include "bench.h"
-#endif
 #include "update.h"
-static bool tlm_on = true;                               // TLM
+#endif
+static bool tlm_on = true;                               // telemetry
+// Settings at 7 (BENCH: CRSF at power-on, 0 = off), 8 (Model Match number) and 11 (telemetry: 0 = off), each with a check byte 2 further on. The sector can hold remains of an earlier
+// firmware (on an ESP-01S the original AT firmware had left text there), so a value counts only with its check byte.
+static int setting(int at) { const int v = EEPROM.read(at); return EEPROM.read(at + 2) == (v ^ 0xA5) ? v : -1; }
+static bool setting_store(int at, uint8_t v) { EEPROM.write(at, v); EEPROM.write(at + 2, v ^ 0xA5); const bool ok = EEPROM.commit(); SAY(ok ? "OK stored\n" : "ERR flash\n"); return ok; }
+// At 32: when the web page opens by itself (seconds after the power-on without a link, 0 = never) and the home network.
+enum { HOME_AT = 32, SETTINGS = 160, AFTER_USUAL = 60 };
+static struct { uint16_t check, after; char ssid[33], pass[65]; } home;
+static uint16_t home_check() { const uint8_t *b = (const uint8_t *)&home; unsigned c = 0x5745; for (size_t i = 2; i < sizeof home; i++) c = (c * 31 + b[i]) & 0xffff; return (uint16_t)c; }
+static void home_load() { EEPROM.get(HOME_AT, home); if (home.check == home_check()) return; memset(&home, 0, sizeof home); home.after = AFTER_USUAL; }
+static bool home_store() { home.check = home_check(); EEPROM.put(HOME_AT, home); return EEPROM.commit(); }
+static bool wifi_auto;                                   // may the page open by itself?
 static bool crsf_run(int seconds) {                      // 0: until STOP. False: not started
     radio(); if (!sampling()) return false;
-    Serial.printf("OK CRSF, %d baud from now on\n", CRSF_BAUD); Serial.flush(); delay(2); Serial.updateBaudRate(CRSF_BAUD);
+    SAY("OK CRSF, %d baud from now on\n", CRSF_BAUD); Serial.flush(); delay(2); Serial.updateBaudRate(CRSF_BAUD);
     (void)rate_free(); again_load(); memset(&C, 0, sizeof C); C.on = true; held.on = guess.on = false; rate_next = -1; memset(&held_stat, 0, sizeof held_stat);      // the cycle counter wraps every 27 s: an old place is worth nothing
     for (int k = 0; k < CHANNELS; k++) C.chan[k] = k == 4 || k == 13 ? 191 : 992;      // not received yet: middle, arm switch off
+    C.wifi_us = wifi_auto && home.after ? home.after * 1000000ll : INT64_MAX;
     T.mode = tlm_on ? 2 : 0; reply_begin();
     while (!C.stop) {
         const int left = seconds - (int)(C.base / 1000000); if (seconds && left <= 0) break;
         radio(); C.lost_us = C.now = C.base; follow(seconds ? left : 0);
         while (Serial.available()) crsf_in(Serial.read());
     }
+#ifdef BENCH
     C.on = C.sure = held.on = false; Serial.flush(); delay(2); Serial.updateBaudRate(921600); while (Serial.available()) Serial.read();
     Serial.printf("\nOK CRSF %d s: channel frames=%u link frames=%u buffer full=%u | first after %d ms, longest gap %u ms, gaps over 100 ms: %u | locks=%u filtered=%u | last part: slots=%u valid=%u late=%u lost=%u repaired=%u doubtful=%u (no time %u) second try=%u (no time %u) decode avg=%u max=%u us shifted=%u recentred=%u lq=%d rssi=%d %d Hz ratio=1:%u %s model=%d\n",
         (int)(C.base / 1000000), C.frames, C.links, C.full, C.frames ? (int)(C.first_us / 1000) : -1, C.gap_max, C.gaps, C.locks, C.gate.jumps, F.slots, F.valid, F.late, F.lost, F.repaired, F.doubt, F.short_of_time, F.soft, F.soft_no, F.tried ? F.dec_sum / F.tried : 0, F.dec_max / 160, F.shifted, F.recentred, C.link.lq, C.link.rssi, rp->hz, H.denom, C.hybrid ? "hybrid" : "wide", H.model == 255 ? -1 : H.model);
@@ -502,26 +528,46 @@ static bool crsf_run(int seconds) {                      // 0: until STOP. False
         if (H.model == 255) Serial.printf("No channels: Model Match is off in the radio, but the receiver has number %d. Type MODEL OFF\n", elrs_model);
         else Serial.printf("No channels: the radio's Model Match does not fit. Switch it off there, or type MODEL %d\n", H.model);
     }
+#endif
     return true;
 }
-// Settings at 7 (CRSF at power-on: 0 = off), 8 (Model Match number) and 11 (telemetry: 0 = off), each with a check byte 2 further on. The sector can hold remains of an earlier
-// firmware (on an ESP-01S the original AT firmware had left text there), so a value counts only with its check byte.
-static int setting(int at) { const int v = EEPROM.read(at); return EEPROM.read(at + 2) == (v ^ 0xA5) ? v : -1; }
-static void setting_store(int at, uint8_t v) { EEPROM.write(at, v); EEPROM.write(at + 2, v ^ 0xA5); Serial.printf(EEPROM.commit() ? "OK stored\n" : "ERR flash\n"); }
-static uint32_t auto_at;                                 // when CRSF starts by itself, 0 = not
-static void store(const uint8_t *u) {                    // u = nullptr: forget
+static bool store(const uint8_t *u) {                    // u = nullptr: forget
     for (int i = 0; i < 6; i++) EEPROM.write(1 + i, u ? u[i] : 255);
     EEPROM.write(0, u ? 0xE1 : 255); const bool ok = EEPROM.commit(); seed = -1; again = held.on = false; again_c = again_perf = 0; again_keep(); if (u) link_from_uid(u);
-    Serial.printf(ok ? "OK stored\n" : "ERR flash\n");
+    SAY(ok ? "OK stored\n" : "ERR flash\n"); return ok;
 }
-void setup() {
-    Serial.setRxBufferSize(1100); Serial.begin(921600); WiFi.persistent(false); wifi_station_set_auto_connect(0); WiFi.setAutoReconnect(false);
-    WiFi.mode(WIFI_STA); wifi_station_set_auto_connect(0); wifi_station_set_reconnect_policy(false); wifi_station_disconnect();
-    wifi_set_sleep_type(NONE_SLEEP_T); delay(100);          // no scan, no connection: the station has nothing to send
-    buf = (uint32_t *)malloc(4 * MAXN); rate_set(0); EEPROM.begin(16);
+static void uid_hash(const char *phrase, uint8_t h[16]) { MD5Builder m; m.begin(); m.add(String("-DMY_BINDING_PHRASE=\"") + phrase + "\""); m.calculate(); m.getBytes(h); }      // the first 6 bytes are the UID
+static void settings_load() {
+    EEPROM.begin(SETTINGS); home_load();
     if (EEPROM.read(0) == 0xE1) { uint8_t u[6]; for (int i = 0; i < 6; i++) u[i] = EEPROM.read(1 + i); link_from_uid(u); }
     if (setting(8) >= 0 && setting(8) < 64) elrs_model = setting(8);
     tlm_on = setting(11) != 0;
+}
+static void wifi_quiet() {                               // no scan, no connection: the station has nothing to send
+    WiFi.persistent(false); wifi_station_set_auto_connect(0); WiFi.setAutoReconnect(false);
+    WiFi.mode(WIFI_STA); wifi_station_set_auto_connect(0); wifi_station_set_reconnect_policy(false); wifi_station_disconnect();
+    wifi_set_sleep_type(NONE_SLEEP_T); delay(100);
+}
+#ifndef BENCH
+#include "web.h"
+void setup() {
+    Serial.setRxBufferSize(1100); Serial.begin(CRSF_BAUD); wifi_quiet(); settings_load();
+    if (web_asked() || seed < 0) { web_begin(); return; }
+    // A restart after a crash could be in flight, and a receiver with the page open has no link: then only the radio can open it.
+    const uint32_t why = ESP.getResetInfoPtr()->reason; wifi_auto = why != REASON_WDT_RST && why != REASON_EXCEPTION_RST && why != REASON_SOFT_WDT_RST;
+    buf = (uint32_t *)malloc(4 * MAXN); rate_set(0);
+}
+void loop() {
+    if (web_on) { web_loop(); return; }
+    if (crsf_run(0)) web_restart();                      // it ends only for that
+    if (wifi_auto && millis() > 60000) web_restart();    // the recording does not work: a new firmware may help
+    delay(200);
+}
+#else
+static uint32_t auto_at;                                 // when CRSF starts by itself, 0 = not
+void setup() {
+    Serial.setRxBufferSize(1100); Serial.begin(921600); wifi_quiet();
+    buf = (uint32_t *)malloc(4 * MAXN); rate_set(0); settings_load();
     Serial.printf("\nREADY %s, %s\n", buf ? tlm_on ? "ELRS 500, 333 Full, 250, 150, 100 Full and 50 Hz, telemetry on" : "ELRS 500, 333 Full, 250, 150, 100 Full and 50 Hz, telemetry off" : "ERR no memory", seed >= 0 ? "bound" : "not bound: type BIND <binding phrase>");
     if (buf && seed >= 0 && setting(7) != 0) { auto_at = (millis() + 1500) | 1; Serial.printf("CRSF starts in 1.5 s. A line with only ? prevents it\n"); }
 }
@@ -534,7 +580,7 @@ void loop() {
     if (auto_at) { if (strcmp(l, "?")) return; auto_at = 0; }       // before the start nothing else counts: it could be noise from a flight controller at another speed
     if (!strcmp(l, "BIND -")) store(nullptr);
     else if (!strncmp(l, "BIND ", 5) && l[5]) {
-        MD5Builder m; uint8_t h[16]; m.begin(); m.add(String("-DMY_BINDING_PHRASE=\"") + (l + 5) + "\""); m.calculate(); m.getBytes(h); store(h);
+        uint8_t h[16]; uid_hash(l + 5, h); store(h);
         Serial.printf("UID %u,%u,%u,%u,%u,%u (compare with your radio's; keep it private)\n", h[0], h[1], h[2], h[3], h[4], h[5]);
     } else if (!strncmp(l, "UID ", 4) && strlen(l) == 16) {
         uint8_t u[6]; for (int i = 0; i < 6; i++) { const char h[3] = {l[4 + 2 * i], l[5 + 2 * i], 0}; u[i] = strtol(h, 0, 16); } store(u);
@@ -561,3 +607,4 @@ void loop() {
     } else if (sscanf(l, "G %d %d", &a, &b) == 2 && a >= 0 && a <= 6 && b >= 0 && b <= 7) { g_rf = a; g_vga = b; Serial.printf("OK gain\n"); }
     else Serial.printf("%s | BIND <binding phrase>, UID <12 hex>, BIND -, RUN [seconds] [threshold], DIAG [seconds] [threshold] [channel], VER 3|4, OFS lo hi, BOOT, CRSF [seconds], CRSF ON|OFF, TLM ON|OFF, MODEL n|OFF, G rf vga\n", seed >= 0 ? "bound" : "not bound");
 }
+#endif

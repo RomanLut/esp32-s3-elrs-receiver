@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """New firmware for the ESP8266 receiver over its serial line: python3 tools/update.py PORT firmware.bin. Needs pyserial.
+Only while the firmware on the board still takes commands: the ones before the web page, and esp01s_bench. After that the web page does it.
 Works from the command mode and from the CRSF mode. The receiver restarts by itself; nothing to unplug.
 Keep the power on until UPDATED appears: the last step copies the program inside the flash."""
 import hashlib
@@ -53,7 +54,9 @@ def main():
     answer += wait(port, [b"\n"], 1)
     print("".join(c for c in answer.decode("latin1") if " " <= c <= "~" or c == "\n").strip())
     if b"READY" not in answer:
-        sys.exit("no READY after the restart")
+        if b"OK updated" not in answer:
+            sys.exit("no READY after the restart")
+        print("No READY: right for the firmware with the web page, which sends no text")
     print("UPDATED")
 
 
