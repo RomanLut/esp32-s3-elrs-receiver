@@ -113,7 +113,7 @@ The ESP32-S3's 10 hours were without a restart; no minute was below 244.9 packet
 
 **Better reception**
 - 500 Hz: 496 of about 496 packets/s when only listening, 491 while replying, strong signal.
-- Weak signals: more packets decoded at 250 Hz, slightly more at 500 Hz ([table](README.md#version-020-on-the-esp32-s3)).
+- Weak signals: more packets decoded at 250 Hz, slightly more at 500 Hz ([table](README.upstream.md#version-020-on-the-esp32-s3)).
 - After a loss of 5 seconds the link is back in about 0.1 s (before: up to 5 s). After the transmitter restarts it is found again in 3 to 11 s.
 
 **New**
