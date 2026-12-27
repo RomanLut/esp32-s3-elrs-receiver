@@ -52,7 +52,8 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
           RUN: ${{ github.event.workflow_run.id }}
         run: |
-          mkdir firmware && cd firmware
+          mkdir ../download
+          cd ../download      # not in the project: it has folders with such names
           if [ -z "$TAG" ]; then
             TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
           fi
@@ -76,7 +77,7 @@ jobs:
             echo "No release yet, build $RUN of main"
             gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name firmware
           fi
-          unzip -q web-flasher-*.zip -d ../site
+          unzip -q web-flasher-*.zip -d "$GITHUB_WORKSPACE/site"
       - name: Page from main
         if: steps.firmware.outputs.skip != '1'
         run: python3 tools/package.py pages site
