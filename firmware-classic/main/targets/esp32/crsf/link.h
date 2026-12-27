@@ -22,6 +22,7 @@ static int hw_rssi(float level);                  // dBm, from the mean power of
 static void hw_heard(float level, float peak);    // of a good packet: for the receive gain
 static void hw_missed(void);
 static void hw_seek(unsigned turn, int echo);     // before each look at the waiting channel: for the receive gain. echo: see echo_rssi, 0: none
+static void hw_loud(float level);                 // of the start of a packet that is about to be recorded: too loud for the receive gain?
 static void hw_keep_rate(int k);                  // stores it, if it is not the stored one
 static bool hw_put(const uint8_t *f, int n);      // to the flight controller. False: no room, nothing sent
 static void hw_listen(void);                      // passes what came from there to crsf_in()
@@ -96,7 +97,7 @@ static bool job_start(int ny, float at, float c, bool both) {
 static void HOT_CALL job(int ny) {                         // ny: samples in link_q, 0: none
     const int64_t begin = hw_now(); J.ok = J.sure = false; J.sf = 0; J.near = 0; J.peak = 0; J.failed = !ny; if (!ny) return;
     const float t = (float)(J.when - J.t0) * 1.625f; long_late = NULL;
-    if (J.kind == JOB_PROBE) { for (int sf = 8; sf >= 5 && !J.sf; sf--) if (long_probe(link_q, ny, sf)) J.sf = sf; if (J.sf) LINK_LOG('p', J.sf, 0, 0, 0); }
+    if (J.kind == JOB_PROBE) { for (int sf = 8; sf >= 5 && !J.sf; sf--) if (long_probe(link_q, ny, sf)) J.sf = sf; if (J.sf) { job_level(0, ny); LINK_LOG('p', J.sf, J.level, 0, 0); } }
     else if (J.kind == JOB_SEEK) {
         const int sf = elrs_rates[J.row].sf; int from = 0; float at, c;
         while (!J.ok && long_find(link_q, ny, sf, &from, &at, &c)) { F.found++; J.ok = job_start(ny, at, c, true); LINK_LOG(J.ok ? 'S' : 's', at, c, sf, ny); if (!J.ok) { J.near = J.t0 + (int64_t)(at / 1.625f); J.cfo = c; } }
@@ -191,7 +192,7 @@ static bool link_places(int first) {
     for (int k = 0; k < most; k++) {
         const int was = L.idx; const int skipped = link_reach(); (void)skipped; moved += (L.idx - was + 240) % 240; const int p = k % places, at = L.idx; if (!link_tick()) return false;
         const int ch = seq[(place[p] + moved) % 240]; tune(ch); if (ours(L.n)) continue;
-        link_rest(link_start(L.t)); if (!link_slot(JOB_TRACK, 40, false, -1)) { if (places == 1 ? k >= most / 2 && !hits[0] : k >= 36 && hits[0] < 2 && hits[1] < 2 && hits[2] < 2) return false; continue; }
+        link_rest(link_start(L.t)); if (!link_slot(JOB_TRACK, 40, false, -1)) { if (places == 1 ? k >= most / 2 && !hits[0] : k >= 17 && hits[0] + hits[1] + hits[2] <= (k >= 36)) return false; continue; }
         L.idx = at; link_correct(2); hw_heard(J.level, J.peak); if ((J.o.p[0] & 3) == 2 && J.x == -1) { if (J.o.p[2] != (L.n & 255)) return false; for (int i = 0; i < places; i++) if ((place[i] + moved) % 240 == J.o.p[1]) hits[i]++; }
         bool unclear = false; for (int i = 0; i < places; i++) unclear |= i != p && seq[(place[i] + moved) % 240] == ch;
         if (unclear) continue;
@@ -203,7 +204,7 @@ static bool link_places(int first) {
 // Follows the link until it is lost (true) or the web page is wanted (false).
 static bool HOT_CALL link_follow(bool back) {
     int miss = 0, seconds = 0, good = 0; const bool was_sure = C.sure; (void)was_sure; C.sure = false; link_clean = 0; F.locks++; F.back += back; if (!F.lock_ms) F.lock_ms = (int)(hw_now() / 1000);
-    H.valid = 0; H.last_slot = H.rc_slot = H.sync_slot = -1; H.rc_count = 0; H.matched = false; dl_link(); crsf_lock(L.n); tuned = -1;
+    H.valid = 0; H.last_slot = H.rc_slot = H.sync_slot = -1; H.rc_count = 0; H.matched = false; dl_link(); crsf_lock(L.n); tuned = -1; LINK_LOG('Z', L.idx, L.n, L.t - (double)hw_now(), L.row);
     for (;;) {
         for (int k = link_reach(), all = k; k > 0; k--) if (!ours(L.n - k)) { F.late++; miss++; LINK_LOG('L', all, k, (L.n - k) & 7, link_start(L.t) - hw_now()); }
         if (ours(L.n)) continue;                                                   // the transmitter listens: nothing to record. A reply to it went out after the slot before
@@ -257,18 +258,18 @@ static int slots_ahead(int row, int dice) {
 // One look at the waiting channel. Short recordings first, tested for the preambles of all rates; a long one follows when there is one. That finds nearly every packet that is strong
 // enough. Every eighth turn takes a long recording without that, mostly for the last rate: the search in it hears weaker packets.
 static bool seek_home(int *place) {
-    static unsigned turn, longs, luck = 1; static uint8_t other; static const uint8_t first[4] = {1, 0, 3, 4}; int row = -1; bool same = false; hw_seek(turn, hw_now() < echo_until ? echo_rssi : 0); hw_tune(HOME); tuned = HOME; hw_sleep(hw_now() + LINK_TUNE);
+    static unsigned turn, longs, luck = 1; static uint8_t other; static const uint8_t first[4] = {1, 0, 3, 4}; int row = -1; hw_seek(turn, hw_now() < echo_until ? echo_rssi : 0); hw_tune(HOME); tuned = HOME; hw_sleep(hw_now() + LINK_TUNE);
     if ((++turn & 7) == 0) row = rate_last >= 0 && (++longs & 3) ? rate_last : first[other++ & 3];
     else for (const int64_t end = hw_now() + 25000; row < 0;) {
         J.kind = JOB_PROBE; F.probes++; hw_record(0, 700); hw_wait(); if (!link_tick()) return false;
-        if (J.sf == 8 && !(same = H.denom == 2 || (!H.denom && (turn >> 3 & 1)))) for (int64_t last = J.t0; hw_record(0, 700), hw_wait(), F.probes++, J.sf == 8 || (J.t0 = last, J.sf = 8, false);) last = J.t0;      // this preamble is long: wait for its end, to know better when the next one comes.
-        // At 50 Hz with telemetry in every second slot there is only one packet per visit: then try to get the one whose preamble it is
         if (J.sf) { F.seen++; row = J.sf == 6 ? 0 : J.sf == 8 ? 3 : J.sf == 5 ? (rate_last == 5 ? 5 : 4) : rate_last == 2 ? 2 : 1; } else if (hw_now() > end) return false;
     }
     // After a short look the packet whose preamble was seen is lost: the look and the search in it take nearly as long as the preamble. The recording is for the next packet, one or two slots
     // later (in every second to 128th slot the transmitter listens), and just long enough for it. The time of the slot tells the rates with the same preamble apart, the packet itself too.
+    // Not at 50 Hz: there a visit has only two slots, and on the waiting channel the first one is that for telemetry, at ratios up to 1:32. So there is no next packet, but this one's preamble is
+    // long enough: the recording begins at once and holds the rest of it and most of the packet.
     int want = 11600; int64_t from = 0; F.seeks++;
-    if (J.kind == JOB_PROBE && !same) {
+    if (J.kind == JOB_PROBE && J.sf != 8) {
         luck = luck * 1103515245u + 12345; const int dice = luck >> 16 & 15;      // not taking turns: that could go in step with the transmitter
         if (rate_twin(row) != row && (dice & (rate_last == row ? 3 : 1)) == 1) row = rate_twin(row);
         const int ahead = slots_ahead(row, dice >> 2);
@@ -276,6 +277,7 @@ static bool seek_home(int *place) {
         want = (elrs_rates[row].preamble + 3) * N + 700 + long_data(f.sf) + long_message(&f) * N + (f.sf < 7 ? slot * 13 / 8 : 0); if (want > 11600) want = 11600;      // up to SF6 there is room for both slots
         from = J.t0 + slot * ahead - 9 * N * 4 / 13;          // the packet's first sync chirp comes at least 4.5 symbols later
     }
+    if (J.kind == JOB_PROBE) hw_loud(J.level);
     J.row = row; J.kind = JOB_SEEK; if (from) link_rest(from); hw_record(from, want); hw_wait(); if (J.failed) return false;
     if (!J.ok && J.near) {                       // the start of a packet, but not all that is needed of it. The transmitter stays for up to four: record the next ones on time
         const int64_t near = J.near; const int k = J.row = (turn >> 1 & (rate_last == row || rate_last == rate_twin(row) ? 3 : 1)) == 1 && row != 0 && row != 3 ? rate_twin(row) : row; const long_fmt_t f = fmt_of(k); const int ahead = (2 << f.sf) + LEAD, want = ahead + long_whole(&f) + (2 << f.sf);

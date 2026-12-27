@@ -21,6 +21,7 @@ static int hw_rssi(float level) { return (int)level - 100; }
 static void hw_heard(float level, float peak) { (void)level; (void)peak; }
 static void hw_missed(void) {}
 static void hw_seek(unsigned turn, int echo) { (void)turn; (void)echo; }
+static void hw_loud(float level) { (void)level; }
 static void hw_keep_rate(int k) { stored = (unsigned)k; }
 static bool hw_put(const uint8_t *f, int n) {
     if (f[0] != 0xC8 || f[1] != n - 2 || crsf_crc8(f + 2, n - 3) != f[n - 1]) { bad++; printf("FAILED  %s: a bad CRSF frame\n", what); return true; }

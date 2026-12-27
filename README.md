@@ -19,7 +19,7 @@ Two-way **ExpressLRS 2.4 GHz receivers, without a LoRa chip**, on three cheap Wi
 This fork turns the ESP8266 demonstration and the ESP32 receiver, from v0.3.2 of the original, into receivers for a flight controller. The original description is in [README.upstream.md](README.upstream.md).
 
 > **Experimental. Read this before you connect it to anything that flies.**
-> - Tested with one board of a kind and one ELRS 4.1 transmitter. **Not tested on any of them: a real flight controller, failsafe in flight, a flight.**
+> - Tested with three ESP-01S, one D1 mini and two ESP32, and one ELRS 4.1 transmitter. **Not tested on any of them: a real flight controller, failsafe in flight, a flight.**
 > - It uses the Wi-Fi radio through undocumented registers.
 > - With telemetry on, as delivered, it **transmits**, with about 100 mW. The power can be set, from 10 mW to 160 mW (ESP8266) or 130 mW (ESP32). Harmonics and other unwanted emissions have not been measured. Following your local radio rules is up to you.
 > - A receiver with a LoRa chip is better in every way: range, tested behaviour, features.
@@ -57,8 +57,8 @@ On the ESP32 the switch modes and Model Match have not been tried one by one.
 
 Except in 16ch mode, channel 15 carries the link quality and channel 16 the signal strength.
 
-**Time to connect.** ESP-01S from power-on, with the rate used last: mostly 1.1 s at 333 Hz Full, 1.4 s at 250 Hz, 2.7 s at 150 and 50 Hz; the longest were 7 s at 150 Hz and 9 s at 50 Hz. After a change of the
-rate: 1 to 4 s at 250 Hz and faster, up to 7 s at 150 and 100 Hz, up to 16 s at 50 Hz. The ESP32 took between 0.7 s (500 Hz) and 9.7 s (50 Hz) after one change to each rate. **Change the rate on the ground only.**
+**Time to connect.** ESP-01S from power-on, with the rate used last: mostly 1.1 s at 333 Hz Full, 1.4 s at 250 Hz, 2.7 s at 150 and 50 Hz; the longest were 7 s at 150 Hz and 9 s at 50 Hz. Two more ESP-01S right beside the transmitter: mostly 2 to 4 s at 150 Hz, 3 s at 100 Hz Full and 3 to 6 s at 50 Hz; the longest were 10, 9 and 25 s. After a change of the
+rate: 1 to 4 s at 250 Hz and faster, up to 10 s at 150 and 100 Hz, up to 16 s at 50 Hz. An ESP32 right beside the transmitter, from its start: mostly 1 to 2 s at 250 Hz and faster, 3.3 s at 150 Hz, 5.5 s at 100 Hz Full and 50 Hz; the longest were 4, 7, 18 and 9 s. After a change of the rate it took up to 20 s at 50 Hz. **Change the rate on the ground only.**
 
 **Failsafe.** When packets stop, the channel frames stop too and the link quality goes to 0 %. The flight controller then has to start its failsafe. Set it up there and test it without propellers.
 
@@ -230,7 +230,7 @@ Once the receiver has had a link, the page never opens by itself until the next 
 | Telemetry power | 10, 25, 50, 100 or 160 mW; on the ESP32 the last one is 130 mW. 100 mW as delivered. The highest setting is all that the chip gives, and more than many countries allow. The range of the channels does not depend on it |
 | Home network | the receiver joins your network instead, at http://elrs_rx.local. If that fails for 30 seconds it opens its own |
 
-The telemetry power was compared with the board's own Wi-Fi frames, on one board of each chip, not measured with a power meter. For the five settings, give or take 2 dB: D1 mini 10.5, 13.7, 18.1, 20.2 and 22.1 dBm; ESP32-WROOM-32 10, 14, 17, 20 and 21 dBm.
+The telemetry power was compared with the board's own Wi-Fi frames, not measured with a power meter. For the five settings, give or take 2 dB: D1 mini 10.5, 13.7, 18.1, 20.2 and 22.1 dBm; two ESP-01S 9, 13 to 14, 16 to 17, 20 to 21 and 23 to 24 dBm; two ESP32-WROOM-32 10, 14, 17, 20 and 21 dBm.
 
 `python3 tools/crsf.py PORT` shows the channels on a computer. With `--telemetry` it also sends made-up telemetry, as a flight controller would. Connect the adapter's RX to the TX of the receiver, its TX to the RX, and GND.
 It has to manage 420000 baud, which the CP2102 cannot. An ESP32 development board shows the channels on its own USB port. On the D1 mini that takes the test firmware: environment `d1mini_bench` in PlatformIO.

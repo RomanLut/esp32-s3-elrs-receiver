@@ -20,8 +20,8 @@
 static bool elrs_mirror;                          // stream.h turns the recording around: half of all transmitters send their chirps the other way
 #include "stream.h"
 #ifdef ELRS_BENCH
-static struct { int t; char what; float a, b, c, d; } bench_log[700]; static volatile unsigned bench_logged;      // the last events of a run: command LOG
-static void bench_note(char what, float a, float b, float c, float d) { const unsigned k = bench_logged % 700; bench_log[k].t = (int)esp_timer_get_time(); bench_log[k].what = what; bench_log[k].a = a; bench_log[k].b = b; bench_log[k].c = c; bench_log[k].d = d; bench_logged++; }
+static struct { int t; char what; float a, b, c, d; } bench_log[700]; static volatile unsigned bench_logged; static char bench_only[24];      // the last events of a run: command LOG. LOGS pFZ: only these events, LOGS -: all
+static void bench_note(char what, float a, float b, float c, float d) { if (bench_only[0] && !strchr(bench_only, what)) return; const unsigned k = bench_logged % 700; bench_log[k].t = (int)esp_timer_get_time(); bench_log[k].what = what; bench_log[k].a = a; bench_log[k].b = b; bench_log[k].c = c; bench_log[k].d = d; bench_logged++; }
 #define LINK_LOG(what, a, b, c, d) bench_note((char)(what), (float)(a), (float)(b), (float)(c), (float)(d))
 #endif
 #include "link.h"
@@ -91,6 +91,8 @@ static void gain_set(int g) { g = g < GAIN_LOW ? GAIN_LOW : g > GAIN_HIGH ? GAIN
 static void hw_heard(float level, float peak) { (void)peak; gain_missed = 0; const int d = (int)lrintf(level) - LEVEL_AIM; if (d > LEVEL_PLAY || d < -LEVEL_PLAY) gain_set((int)gain_code - d); }
 static void hw_missed(void) { if (++gain_missed % 6 == 0) gain_set((int)gain_code + 6); }      // it became weaker, or it is gone
 static void hw_seek(unsigned turn, int echo) { gain_missed = 0; gain_set(echo ? 48 - DBM_ZERO - echo : turn & 3 ? GAIN_HIGH : GAIN_NEAR); }      // an echo at 48 dB leaves room for the packet itself
+// In a full recording the packet is lost. A first look that is full (74 dB and more) does not tell how much too loud the packet is: then 50 less, which leaves -54 to -5 dBm readable.
+static void hw_loud(float level) { if (level > LEVEL_AIM + LEVEL_PLAY) gain_set((int)gain_code - (level > 74 ? 50 : (int)level - LEVEL_AIM)); }
 // ---- replies: chirps from the PHY's tone generator, as in ../turnaround.h, for all spreading factors ----
 #define TONE1 0x3ff460b8u      // bit 29 12-bit mode, bit 18 enable, 17:10 minus attenuation, 9:0 frequency / 156.25 kHz
 #define TFRAC 0x3ff450a8u      // 1:0 fraction of the tone 1 frequency

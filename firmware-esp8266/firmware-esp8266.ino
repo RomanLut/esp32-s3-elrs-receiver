@@ -159,9 +159,9 @@ static void rate_set(int k) {
     static uint16_t part[5 * 64]; L_part = sf < 7 ? part : (uint16_t *)(buf + 4560);
 }
 // Level of the samples without their mean. 64 of them: the signal has a constant envelope.
-static int HOT level() {
-    int32_t a = 0, b = 0; uint32_t s = 0; for (int i = 0; i < 64; i++) { const int32_t w = (int32_t)(L_pack ? lev[i] : buf[100 + R.lev * i]); a += w >> 16; b += (int16_t)w; } a >>= 6; b >>= 6;
-    for (int i = 0; i < 64; i++) { const int32_t w = (int32_t)(L_pack ? lev[i] : buf[100 + R.lev * i]), x = (w >> 16) - a, y = (int16_t)w - b; s += (uint32_t)(x * x + y * y) >> 6; }
+static int HOT level(bool pack = L_pack, int step = R.lev) {
+    int32_t a = 0, b = 0; uint32_t s = 0; for (int i = 0; i < 64; i++) { const int32_t w = (int32_t)(pack ? lev[i] : buf[100 + step * i]); a += w >> 16; b += (int16_t)w; } a >>= 6; b >>= 6;
+    for (int i = 0; i < 64; i++) { const int32_t w = (int32_t)(pack ? lev[i] : buf[100 + step * i]), x = (w >> 16) - a, y = (int16_t)w - b; s += (uint32_t)(x * x + y * y) >> 6; }
     uint32_t r = 0; for (uint32_t bit = 1u << 12; bit; bit >>= 1) if ((r + bit) * (r + bit) <= s) r += bit;
     return (int)r;
 }
@@ -238,6 +238,11 @@ static void held_next() { held.rest += again_dev; held.t += R.slot + (held.rest 
 // It ends at once when it leads to a find without a packet: the offset of a strong find can be half a bin wrong too, and then nothing was received for these 10 s.
 // Only from a strong find: noise makes a weak one every second (200 to 265 of 3072, a transmitter at -60 dBm 2000), and a wrong offset would spoil these 10 s.
 static struct { bool on; int c, sf; int64_t until; } guess;
+// Right beside a transmitter weak copies of its other channels are heard on HOME too: 8, 10, 16, 26 (the crystal) and 40 MHz away were seen, 9 to 33 dB above the noise, the real ones 50 dB.
+// At 50 Hz 20 of 29 first packets were such ghosts, and the link often took 20 to 40 s: none of the places tried is right then, that took 3 s each time, and HOME comes only every 3.2 s.
+// But after a first packet far above the noise the right place gives more at once. If not, it was a ghost, and for some seconds only what is clearly stronger counts.
+static struct { bool on; int snr; int64_t until; } ghost;
+static int above(bool pack, int step) { return db20(level(pack, step)) - db20(agc_step[A.at].noise); }      // dB
 #ifdef BENCH
 static struct { uint32_t late[3][8], probe[4], seeks, seen, direct, tries, starts, hits, t[12]; int logn; struct { int16_t a[9]; } log[24]; } W7;      // the search step by step
 #define NOTE(x) (x)
@@ -322,7 +327,7 @@ static void follow(int seconds) {
     while (used < total) {
         if (C.on && C.now - C.lost_us > CRSF_SEARCH) break;               // crsf_run() sets the radio up again
         // 1. wait on one channel for a packet (not 40, the sync channel: hardly any normal packets were seen there)
-        TICK(); ESP.wdtFeed(); F.acq++; L_keep = nullptr; if (held.on) rate_set(held.rate); L_pack = L_sf >= 7;
+        TICK(); ESP.wdtFeed(); F.acq++; L_keep = nullptr; if (held.on) rate_set(held.rate); L_pack = L_sf >= 7; if (C.now > ghost.until) ghost.on = false;
 #ifdef BENCH
         X.left = 0;
 #endif
@@ -341,7 +346,7 @@ static void follow(int seconds) {
         // Short recordings first, tested for the preambles of all rates; a long one follows at the right time when there is one. That finds nearly every packet that is strong enough. Every
         // eighth turn takes a long recording for the last rate without that: the search in it hears weaker packets. Counted in turns on HOME: with F.acq it never came while a lost link was held.
         if (!longer) {
-            const uint32_t begin = cyc(); L_pack = false; for (int k = 0; !sf && cyc() - begin < 25 * 160000; k++) { take(k & 1 ? 412 : 262, 0); sf = lora_probe(k & 1); if (C.on) crsf_listen(); }
+            const uint32_t begin = cyc(); L_pack = false; for (int k = 0; !sf && cyc() - begin < 25 * 160000; k++) { take(k & 1 ? 412 : 262, 0); const bool faint = ghost.on && above(false, 2) <= ghost.snr; sf = faint ? 0 : lora_probe(k & 1); if (C.on) crsf_listen(); }
             if (!sf) continue;
             const int last = again ? again_rate : rate_kept; rate_set(sf == 6 ? 0 : sf == 8 ? 3 : sf == 5 ? last == 5 ? 5 : 4 : last == 2 ? 2 : 1); L_pack = sf > 6; NOTE(W7.probe[sf - 5]++);
         }
@@ -371,7 +376,9 @@ static void follow(int seconds) {
         // SFD time in cycles: 128 cycles per sample, 13 units per sample
         uint32_t tref = r0 + (uint32_t)((int64_t)o.sfd * 128 / 13); int nref = otaver == 3 ? ((o.init ^ seed) >> 8) - 1 : (o.init ^ seed_now()) & 255, per = slot_for(L_mirror ? -o.cfo16 : o.cfo16); F.cfo = o.cfo16; int c16 = o.cfo16; int32_t fine = 256 * c16; if (back) { nref = held.n; held_stat.err = (int32_t)(tref - held.t) / 160; held_stat.age = held.slots / rp->hz; }
              // the frequency offset follows the crystal, which moves as the chip warms up (lora_track)
-        NOTE(log7(-2 - 10 * back, o.cfo16, nref, (o.p[0] & 3) + 10 * (o.init == seed_now()) + 100 * R16.have, o.sure, ([]{ int q = 0; for (int j = 0; j < 10; j++) q += R16.q[j]; return q / 10; })(), o.fixed, (int)((cyc() - tref) / 160000)));
+        NOTE(log7(-2 - 10 * back, o.cfo16, nref, (o.p[0] & 3) + 10 * (o.init == seed_now()) + 100 * R16.have, o.sure, ([]{ int q = 0; for (int j = 0; j < 10; j++) q += R16.q[j]; return q / 10; })(), above(true, 0), (int)((cyc() - tref) / 160000)));
+        const int snr = L_sf >= 7 ? above(true, 0) : 0; if (!back && L_sf >= 7 && ghost.on && snr <= ghost.snr) continue;
+        const bool clear = C.on && !back && snr >= 8;
         // 2. that channel comes three times per cycle: try these places in turn, another one in each slot, until a packet has the right number. While the places tried have the same channel (the rest of the time on HOME), it says nothing about the place. Not one after the other: the slot length is
         // known within 60 ppm only, and at 50 Hz the packets of the third place were off by 70 us when its turn came.
         // A strong transmitter 10 channels away is heard here too, weakly: 10 MHz are eight times the sampling rate, so it folds to the same frequency. In the room of the transmitter one first
@@ -440,7 +447,7 @@ static void follow(int seconds) {
                     guess.on = false; NOTE(lock_ms = (uint32_t)(C.now / 1000));
                 }
                 if (locked && ++ws == rp->hz) { if (!C.sure && wv < rp->hz / (back ? 50 : 5)) miss = back ? 9998 : 9999; ws = wv = 0; }      // and drop a lock that hears too little
-                if (!locked) { F.tests += ok; if (--left <= 0) break; if (!got) lim = 60; else if (--lim <= 0 || (lim < 30 && got < 3)) got = 0; }      // got = 0: it was the wrong place, the next one
+                if (!locked) { F.tests += ok; if (--left <= 0) break; if (clear && !got && left < 108) { ghost = {true, min(snr + 6, 44), C.now + 8000000}; break; } if (!got) lim = 60; else if (--lim <= 0 || (lim < 30 && got < 3)) got = 0; }      // got = 0: it was the wrong place, the next one. 44: above that the samples are cut off, and the levels no longer differ
                 if (locked && miss > (rate_next >= 0 ? 12 : C.sure ? 2 * rp->hz : 150)) {
                     // an unconfirmed lock from HOME that is lost again was perhaps a wrong one: then the place from before stays
                     if (C.sure || back) { held.on = miss < 9999 && rate_next < 0; held.t = t; held.n = n; held.idx = idx; held.rest = 0; held.slots = 0; held.rate = rate_n; }
@@ -505,7 +512,7 @@ static bool wifi_auto;                                   // may the page open by
 static bool crsf_run(int seconds) {                      // 0: until STOP. False: not started
     radio(); if (!sampling()) return false;
     SAY("OK CRSF, %d baud from now on\n", CRSF_BAUD); Serial.flush(); delay(2); Serial.updateBaudRate(CRSF_BAUD);
-    (void)rate_free(); again_load(); memset(&C, 0, sizeof C); C.on = true; held.on = guess.on = false; rate_next = -1; memset(&held_stat, 0, sizeof held_stat);      // the cycle counter wraps every 27 s: an old place is worth nothing
+    (void)rate_free(); again_load(); memset(&C, 0, sizeof C); C.on = true; held.on = guess.on = ghost.on = false; rate_next = -1; memset(&held_stat, 0, sizeof held_stat);      // the cycle counter wraps every 27 s: an old place is worth nothing
     for (int k = 0; k < CHANNELS; k++) C.chan[k] = k == 4 || k == 13 ? 191 : 992;      // not received yet: middle, arm switch off
     C.wifi_us = wifi_auto && home.after ? home.after * 1000000ll : INT64_MAX;
     T.mode = tlm_on ? 2 : 0; reply_begin();

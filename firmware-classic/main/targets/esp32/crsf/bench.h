@@ -115,6 +115,7 @@ static void bench(void) {
         else if (sscanf(l, "TLM %d", &v) == 1) { tlm_on = v; reply(settings_store() ? "OK\n" : "ERR flash\n"); }
         else if (sscanf(l, "POWER %d", &v) == 1) reply(!tlm_power_set(v) ? "ERR 10, 25, 50, 100 or 130\n" : settings_store() ? "OK\n" : "ERR flash\n");
         else if (sscanf(l, "GAIN %d", &v) == 1) { gain_fixed = false; if (v >= 0) { gain_code = (unsigned)v; apply_gain(); gain_fixed = true; } else gain_set(GAIN_HIGH); reply("OK gain %u\n", gain_code); }
+        else if (!strncmp(l, "LOGS ", 5)) { snprintf(bench_only, sizeof bench_only, "%s", l[5] == '-' ? "" : l + 5); reply("OK\n"); }
         else if (!strcmp(l, "LOG")) { for (unsigned n = bench_logged > 700 ? bench_logged - 700 : 0, k; k = n % 700, n < bench_logged; n++) reply("%d %c %d.%d %d %d.%d %d\n", bench_log[k].t, bench_log[k].what, (int)bench_log[k].a, abs((int)(bench_log[k].a * 10)) % 10, (int)bench_log[k].b, (int)bench_log[k].c, abs((int)(bench_log[k].c * 10)) % 10, (int)bench_log[k].d); reply("END\n"); }
         else if (sscanf(l, "DUMP %d", &v) == 1) bench_dump(v);
         else if (sscanf(l, "CRSF %d", &v) == 1) {      // as RUN, but UART0 is a port for the flight controller meanwhile. Two lines of text come before and after it
