@@ -1,5 +1,20 @@
 # Changes
 
+Versions of this fork are `hx-1.x.y`: receivers for ESP-01S, D1 mini and ESP32-WROOM-32. Files are in its [releases](https://github.com/RomanLut/esp32-s3-elrs-receiver/releases), or [flash from the browser](https://romanlut.github.io/esp32-s3-elrs-receiver/).
+
+## hx-1.0.0 (28 December 2026)
+
+The first release of this fork, made from v0.3.2 of the original project. **Experimental: not tested with a real flight controller or in flight.**
+
+- Receivers for **ESP-01S, D1 mini and ESP32-WROOM-32** with CRSF output and telemetry from the flight controller.
+- All LoRa packet rates of ELRS 4.x, 50 to 500 Hz, found automatically. The F and D rates do not work.
+- Web page on the receiver: binding phrase, Model Match, telemetry power, home network, firmware update.
+- Ready firmware, and flashing from the browser.
+
+What works and what has not been tried is in the [README](README.md).
+
+# Changes of the original project
+
 Versions are `v0.x.y`: experimental, anything may still change (y: a small fix). Each one is a [release](https://github.com/villimikko/esp32-s3-elrs-receiver/releases) with
 its source. The chips have separate folders; a version says which of them it changes. Numbers were measured indoors on one board unless stated otherwise.
 

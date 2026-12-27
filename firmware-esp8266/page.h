@@ -62,7 +62,7 @@ async function post(f,url,data){const b=[...f.querySelectorAll('button')];b.forE
  try{const r=await fetch(url,{method:'POST',headers:H,body:new URLSearchParams(data)});say(f,await r.text(),r.ok);return r.ok}
  catch(e){say(f,'No answer from the receiver. Is this device still on its network?',false)}finally{b.forEach(x=>x.disabled=false)}}
 async function load(first){try{const c=await(await fetch('/config')).json();
- $('state').textContent=(c.bound?'Bound, UID '+c.uid:'Not bound yet')+' \u00b7 firmware of '+c.build;
+ $('state').textContent=(c.bound?'Bound, UID '+c.uid:'Not bound yet')+' \u00b7 firmware '+c.version+' of '+c.build;
  if(first){$('after').value=c.after||'';$('model').value=c.model<0?'':c.model;$('tlm').checked=c.tlm;if(c.power){for(const m of[10,25,50,100,c.max])$('power').add(new Option(m+' mW'+(m==c.max?' (maximum)':''),m));$('power').value=c.power;$('tx').hidden=false}$('ssid').value=c.ssid}
  else $('after').value=c.after||''}catch(e){$('state').textContent='No answer from the receiver. Load the page again.'}}
 $('config').onsubmit=async e=>{e.preventDefault();if(await post(e.target,'/config',{phrase:$('phrase').value,after:$('after').value,model:$('model').value,tlm:$('tlm').checked?1:0,power:$('tx').hidden?'':$('power').value})){$('phrase').value='';load()}};

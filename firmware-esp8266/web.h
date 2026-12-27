@@ -9,6 +9,7 @@
 #include <ESP8266mDNS.h>
 #include <Updater.h>
 #include "page.h"
+#include "version.h"
 #define WEB_NAME "ELRS RX " PAGE_BOARD
 #define WEB_PASS "expresslrs"
 #define WEB_HOST "elrs_rx"
@@ -33,7 +34,7 @@ static void web_config() {
     String s = "{\"bound\":"; s += seed >= 0 ? "true" : "false"; s += ",\"uid\":\"";
     if (seed >= 0) for (int i = 0; i < 6; i++) { if (i) s += ','; s += EEPROM.read(1 + i); }
     s += "\",\"tlm\":"; s += tlm_on ? "true" : "false"; s += ",\"power\":"; s += tlm_powers[tlm_power].mw; s += ",\"max\":"; s += tlm_powers[TLM_POWERS - 1].mw; s += ",\"model\":"; s += elrs_model == 255 ? -1 : (int)elrs_model;
-    s += ",\"after\":"; s += home.after; s += ",\"ssid\":"; s += web_quote(home.ssid); s += ",\"build\":\"" __DATE__ " " __TIME__ "\",\"space\":"; s += ESP.getFreeSketchSpace(); s += "}";
+    s += ",\"after\":"; s += home.after; s += ",\"ssid\":"; s += web_quote(home.ssid); s += ",\"version\":\"" ELRS_RX_VERSION ELRS_RX_SUFFIX "\",\"build\":\"" __DATE__ " " __TIME__ "\",\"space\":"; s += ESP.getFreeSketchSpace(); s += "}";
     web.sendHeader("Cache-Control", "no-store"); web.send(200, "application/json", s);
 }
 // Six numbers with commas between them: the UID itself, as on the page of ExpressLRS. Anything else is a phrase.

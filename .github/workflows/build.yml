@@ -1,0 +1,102 @@
+# Builds the receivers. The files are in the artifact "firmware" of the run.
+# A tag hx-1.2.3 also makes a draft of the release. See /doc/releases.md
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["hx-*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      devices: ${{ steps.list.outputs.devices }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version of the tag
+        if: github.ref_type == 'tag'
+        run: python3 tools/package.py check "$GITHUB_REF_NAME"
+      - id: list
+        run: echo "devices=$(python3 tools/package.py list)" >> "$GITHUB_OUTPUT"
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh tests/run.sh
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJson(needs.prepare.outputs.devices) }}
+    name: ${{ matrix.device.id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0      # commits after the last tag are counted
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: pio-6.2.0-${{ matrix.device.id }}-${{ hashFiles(format('{0}/platformio.ini', matrix.device.project)) }}
+      - run: pip install platformio==6.2.0 intelhex==2.3.0
+      - run: pio run -d "${{ matrix.device.project }}" -e "${{ matrix.device.env }}"
+      - run: python tools/package.py device "${{ matrix.device.id }}" parts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.device.id }}
+          path: parts
+          retention-days: 7
+
+  package:
+    needs: [build, tests]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - run: python3 tools/package.py site parts site
+      - run: python3 tools/package.py release parts site release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: release
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: release
+      - name: Draft of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/package.py notes > notes.md
+          case "$GITHUB_REF_NAME" in *-rc*) pre=--prerelease ;; *) pre= ;; esac
+          # --repo: in a fork gh could take the original project instead
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag $pre --title "$GITHUB_REF_NAME" --notes-file notes.md release/*

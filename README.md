@@ -157,6 +157,10 @@ I have not measured yet how much it helps with this firmware. **Do not run the r
 
 ## Flashing the first time
 
+**From the browser, without installing anything: [flashing page](https://romanlut.github.io/esp32-s3-elrs-receiver/).** It needs Chrome or Edge on a computer, and tells how to connect each board. Files for other tools are in [releases](https://github.com/RomanLut/esp32-s3-elrs-receiver/releases).
+
+### From the sources
+
 You need [PlatformIO](https://platformio.org/). Replace COM3 with your port.
 
 | Board | Commands |
@@ -249,14 +253,17 @@ On the web page: choose the file **of your board** and press **Update**. The set
 
 | Board | File |
 |---|---|
-| ESP-01S | `firmware-esp8266/build/pio/build/esp01s/firmware.bin` |
-| D1 mini | `firmware-esp8266/build/pio/build/d1mini/firmware.bin` |
-| ESP32-WROOM-32 | `firmware-classic/build/pio/build/esp32/firmware.bin` |
+| ESP-01S | `esp01s-hx-….bin` |
+| D1 mini | `d1mini-hx-….bin` |
+| ESP32-WROOM-32 | `esp32-hx-….bin`, not the one with `-full` |
+
+The files are in [releases](https://github.com/RomanLut/esp32-s3-elrs-receiver/releases) and on the [flashing page](https://romanlut.github.io/esp32-s3-elrs-receiver/). Built from the sources, the file is `build/pio/build/BOARD/firmware.bin` in the firmware folder, with `esp01s`, `d1mini` or `esp32` for BOARD.
+The web page of the receiver shows its version at the top.
 
 - **The page cannot tell the files for ESP-01S and D1 mini apart.** With the wrong one the receiver uses other pins and does not find its settings.
 - **ESP-01S and D1 mini: keep the power on for 20 seconds after "Updated".** If the power fails before that, the board may need a new first flashing.
 - The ESP32 keeps the old firmware in the other half of its flash until the new one has arrived undamaged. An update over Wi-Fi has not been tried on it, only the same code through the serial port.
-- The D1 mini and the ESP32 development board can also be updated over USB, as for the first flashing.
+- The D1 mini and the ESP32 development board can also be updated over USB, as for the first flashing. On the flashing page do not erase the device then, or the settings are lost.
 
 ESP-01S from a firmware without the web page, once over the serial port, without the button. Needs Python with pyserial:
 
@@ -279,5 +286,5 @@ Measured with the ESP-01S. The range of the D1 mini and the ESP32 is not known.
 - [ESP-AnalogRadio](https://github.com/kaboom748/ESP-AnalogRadio) (GPL-3.0) and [ESP8266_2.4GHz_SSB_TRX](https://github.com/SP8ESA/ESP8266_2.4GHz_SSB_TRX) (MIT): raw samples, tuning, gain and tone transmit on the ESP8266.
 - All other sources are listed in [README.upstream.md](README.upstream.md#credits-and-earlier-work) and [firmware-esp8266/NOTICE](firmware-esp8266/NOTICE).
 
-GPL-3.0, see [LICENSE](LICENSE). Changed from the original since 25 December 2026; the changes are in the git history. Not affiliated with ExpressLRS or Semtech. LoRa® is a registered trademark of Semtech Corporation, and parts of LoRa are covered by its patents;
+GPL-3.0, see [LICENSE](LICENSE). Changed from the original since 25 December 2026; the changes are in [CHANGELOG.md](CHANGELOG.md) and the git history. Not affiliated with ExpressLRS or Semtech. LoRa® is a registered trademark of Semtech Corporation, and parts of LoRa are covered by its patents;
 this project can't grant rights to them.

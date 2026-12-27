@@ -1,0 +1,5 @@
+[
+  {"id": "esp01s", "project": "firmware-esp8266", "env": "esp01s", "chip": "ESP8266", "flash_mb": 1, "board": "ESP-01S"},
+  {"id": "d1mini", "project": "firmware-esp8266", "env": "d1mini", "chip": "ESP8266", "flash_mb": 4, "board": "D1 mini"},
+  {"id": "esp32", "project": "firmware-classic", "env": "esp32", "chip": "ESP32", "flash_mb": 4, "board": "ESP32-WROOM-32"}
+]

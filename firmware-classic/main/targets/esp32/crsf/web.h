@@ -14,6 +14,7 @@
 #define PAGE_LOCAL ", at <code>http://elrs_rx.local</code>"
 #define PAGE_SEND "x"
 #include "../../../../../firmware-esp8266/page.h"
+#include "../../../../../firmware-esp8266/version.h"
 #define WEB_NAME "ELRS RX ESP32"
 #define WEB_PASS "expresslrs"
 #define WEB_HOST "elrs_rx"
@@ -42,9 +43,9 @@ static bool web_number(const char *t, int least, int most, int *v) { char *e; co
 
 static esp_err_t web_page(httpd_req_t *r) { httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); return httpd_resp_send(r, PAGE, sizeof PAGE - 1); }
 static esp_err_t web_config(httpd_req_t *r) {
-    char s[420], uid[32] = "", name[80]; if (S.bound) snprintf(uid, sizeof uid, "%u,%u,%u,%u,%u,%u", S.uid[0], S.uid[1], S.uid[2], S.uid[3], S.uid[4], S.uid[5]);
+    char s[480], uid[32] = "", name[80]; if (S.bound) snprintf(uid, sizeof uid, "%u,%u,%u,%u,%u,%u", S.uid[0], S.uid[1], S.uid[2], S.uid[3], S.uid[4], S.uid[5]);
     web_quote(name, sizeof name, S.ssid); httpd_resp_set_type(r, "application/json"); httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-    snprintf(s, sizeof s, "{\"bound\":%s,\"uid\":\"%s\",\"tlm\":%s,\"power\":%d,\"max\":%d,\"model\":%d,\"after\":%u,\"ssid\":%s,\"build\":\"" __DATE__ " " __TIME__ "\"}", S.bound ? "true" : "false", uid, tlm_on ? "true" : "false", tlm_powers[tlm_power].mw, tlm_powers[TLM_POWERS - 1].mw, elrs_model == 255 ? -1 : elrs_model, S.after, name);
+    snprintf(s, sizeof s, "{\"bound\":%s,\"uid\":\"%s\",\"tlm\":%s,\"power\":%d,\"max\":%d,\"model\":%d,\"after\":%u,\"ssid\":%s,\"version\":\"" ELRS_RX_VERSION ELRS_RX_SUFFIX "\",\"build\":\"" __DATE__ " " __TIME__ "\"}", S.bound ? "true" : "false", uid, tlm_on ? "true" : "false", tlm_powers[tlm_power].mw, tlm_powers[TLM_POWERS - 1].mw, elrs_model == 255 ? -1 : elrs_model, S.after, name);
     return httpd_resp_sendstr(r, s);
 }
 static esp_err_t web_save(httpd_req_t *r) {

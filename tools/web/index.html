@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flash the ELRS receiver</title>
+<meta name="description" content="Flash an ExpressLRS 2.4 GHz receiver without a LoRa chip onto an ESP-01S, D1 mini or ESP32 board from the browser.">
+<link rel="icon" href="data:,">
+<script type="module" src="esp-web-tools/install-button.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#f2f4f7;--card:#fff;--text:#1c2430;--dim:#5d6878;--line:#cfd6df;--main:#1f5fa8;--on:#fff;--warn:#8a4b00;--warnbg:#fff4e0}
+@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b212a;--text:#e6eaf0;--dim:#9aa6b6;--line:#36404d;--main:#5b9be0;--on:#0d1620;--warn:#ffc37a;--warnbg:#33260f}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:24px;line-height:1.25;margin:0}
+h2{font-size:18px;margin:0 0 12px}
+p{margin:0 0 12px}
+a{color:var(--main)}
+.dim{color:var(--dim)}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin:16px 0}
+fieldset{border:0;margin:0;padding:0}
+legend{font-size:18px;font-weight:700;margin:0 0 12px;padding:0}
+.boards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+.boards label{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--line);border-radius:6px;cursor:pointer;font-weight:600}
+.boards label:has(:checked){border-color:var(--main);box-shadow:inset 0 0 0 1px var(--main)}
+.boards input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:var(--main)}
+.boards span,.nobr{white-space:nowrap}
+.boards small{display:block;font-weight:400;color:var(--dim)}
+ol,ul{margin:0 0 12px;padding-left:22px}
+li{margin:6px 0}
+.note{background:var(--warnbg);color:var(--warn);border-radius:6px;padding:10px 12px}
+button{width:100%;min-height:48px;font:inherit;font-weight:600;color:var(--on);background:var(--main);border:0;border-radius:6px;cursor:pointer}
+:is(button,a,input):focus-visible{outline:2px solid var(--main);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Flash the ELRS receiver</h1>
+<p class="dim">ExpressLRS 2.4 GHz receiver without a LoRa chip · <a href="https://github.com/RomanLut/esp32-s3-elrs-receiver">Project and schematics</a> · <span class="nobr">Version {{VERSION}}</span> · <a href="https://github.com/RomanLut/esp32-s3-elrs-receiver/blob/main/CHANGELOG.md">What is new</a></p>
+<p class="note" id="dev" hidden></p>
+<p class="note"><b>Experimental.</b> It has not been tested in flight. With telemetry on, as delivered, it transmits with about 100 mW. Read the <a href="https://github.com/RomanLut/esp32-s3-elrs-receiver#readme">project page</a> before you connect it to anything that flies.</p>
+
+<section>
+<fieldset>
+<legend>1. Board</legend>
+<div class="boards">
+<label><input type="radio" name="board" value="esp01s" checked><span>ESP-01S<small>ESP8266, 1 MB</small></span></label>
+<label><input type="radio" name="board" value="d1mini"><span>D1 mini<small>ESP8266, 4 MB</small></span></label>
+<label><input type="radio" name="board" value="esp32"><span>ESP32-WROOM-32<small>ESP32, 4 MB</small></span></label>
+</div>
+</fieldset>
+<p class="dim" data-for="esp01s d1mini" style="margin:12px 0 0">ESP-01S and D1 mini have the same chip, so this page cannot notice a wrong choice. The receiver then uses the wrong pins.</p>
+</section>
+
+<section>
+<h2>2. Connect</h2>
+<ol data-for="esp01s">
+<li>Use a USB serial adapter with 3.3 V levels, or a USB adapter made for the ESP-01. Connect adapter TX to RXD, adapter RX to TXD, and GND.</li>
+<li>Supply VCC with 3.3 V, <b>never 5 V</b>. The 3.3 V pin of many adapters is too weak, a regulator is safer.</li>
+<li>Connect GPIO0 to GND, then switch the power on.</li>
+</ol>
+<ol data-for="d1mini">
+<li>Disconnect the 5 V of the flight controller. The wires on D7 and D8 can stay.</li>
+<li>Connect the board to the computer with a USB data cable.</li>
+</ol>
+<ol data-for="esp32">
+<li>Disconnect the flight controller.</li>
+<li>Development board: connect it to the computer with a USB data cable. If flashing does not start, hold the BOOT button until it does.</li>
+<li>Bare module: use a USB serial adapter with 3.3 V levels on RXD0, TXD0 and GND. Connect IO0 to GND, then switch the power on.</li>
+</ol>
+</section>
+
+<section>
+<h2>3. Flash</h2>
+<p>The browser asks for the serial port, and then whether to erase the device:</p>
+<ul>
+<li><b>New board:</b> erase it.</li>
+<li><b>Update:</b> do not erase it. The binding and the settings stay.</li>
+</ul>
+<esp-web-install-button id="install">
+<button slot="activate">Connect and flash</button>
+<p class="note" slot="unsupported">This browser cannot use serial ports. Open this page in Chrome or Edge on a computer.</p>
+<p class="note" slot="not-allowed">Flashing works only when this page is opened with https.</p>
+</esp-web-install-button>
+<p class="dim" style="margin:12px 0 0">No port in the list? Try another USB cable, some only charge. Windows and macOS may need the driver of the USB chip, usually CH340 or CP2102.</p>
+</section>
+
+<section>
+<h2>4. Bind</h2>
+<ol>
+<li><span data-for="esp01s">Disconnect GPIO0 from GND.</span> <span data-for="esp32">Bare module: disconnect IO0 from GND.</span> Switch the power off and on again.</li>
+<li>A receiver without a binding opens a Wi-Fi network. Join <b id="wifi"></b>, password <b>expresslrs</b>, and open <b>http://10.0.0.1</b>.</li>
+<li>Type the binding phrase of your transmitter, press <b>Save</b>, then <b>Restart as receiver</b>.</li>
+</ol>
+<p>Next: <a href="https://github.com/RomanLut/esp32-s3-elrs-receiver#schematics">connect the flight controller</a> and <a href="https://github.com/RomanLut/esp32-s3-elrs-receiver#flight-controller-settings">set it up</a>.</p>
+</section>
+
+<section>
+<h2>Update over Wi-Fi</h2>
+<p>A receiver that already has this firmware needs no cable. Download <a id="file" download></a> and choose it on the <a href="https://github.com/RomanLut/esp32-s3-elrs-receiver#web-page">web page of the receiver</a>, under Firmware update.</p>
+</section>
+
+<p class="dim">Older versions and files for other tools are in <a href="https://github.com/RomanLut/esp32-s3-elrs-receiver/releases">releases</a>. Firmware for ESP32-S3 and ESP32-C3 is in the <a href="https://github.com/villimikko/esp32-s3-elrs-receiver">original project</a>. GPL-3.0. Not affiliated with ExpressLRS. Flashing uses <a href="https://github.com/esphome/esp-web-tools">ESP Web Tools</a>.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id),boards=[...document.querySelectorAll('[name=board]')],version='{{VERSION}}';
+const wifi={esp01s:'ELRS RX ESP-01S',d1mini:'ELRS RX D1 mini',esp32:'ELRS RX ESP32'};
+function show(){
+  const id=boards.find(b=>b.checked).value;
+  document.querySelectorAll('[data-for]').forEach(e=>e.hidden=!e.dataset.for.split(' ').includes(id));
+  $('wifi').textContent=wifi[id];
+  $('file').href='firmware/'+id+'/firmware.bin';$('file').download=$('file').textContent=id+'-'+version+'.bin';
+  $('install').setAttribute('manifest','firmware/'+id+'/manifest.json');
+}
+function fromLink(){const b=boards.find(b=>b.value==location.hash.slice(1));if(b)b.checked=true;show()}
+boards.forEach(b=>b.addEventListener('change',()=>{history.replaceState(null,'','#'+b.value);show()}));
+addEventListener('hashchange',fromLink);fromLink();
+if(/-rc\d+$/.test(version)){$('dev').textContent='This is a release candidate, made for testing before the release.';$('dev').hidden=false}
+else if(!/^hx-[\d.]+$/.test(version)){$('dev').textContent='This is a development build, made from the newest sources. There is no release yet.';$('dev').hidden=false}
+</script>
+</body>
+</html>
