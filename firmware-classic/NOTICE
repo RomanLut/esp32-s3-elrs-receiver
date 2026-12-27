@@ -10,6 +10,10 @@ Changes made (December 2026):
 - main/targets/esp32/turnaround.h: telemetry transmit by stepping the PHY tone generator.
 - main/targets/esp32/link_cmd.h: serial commands. receiver.c: shorter capture, tuning fs/4 below the channel.
 
+Added in the fork that made the ESP-01S receiver (December 2026):
+- main/targets/esp32/crsf/: receiver for a flight controller, built with PlatformIO. Shares CRSF, telemetry and the web page with ../firmware-esp8266.
+- main/targets/esp32/stream.h, stream_fir.h, stream_taps.h: filtering while the recording runs (tools/classic-filter/design_stream.py). main/elrs/long_lora.h: decoder for all six LoRa rates.
+
 References:
 - Tone generator stepping: the technique is used earlier by https://github.com/Bezouro/esp32-classic-zigbee and
   https://github.com/kaboom748/ESP-AnalogRadio (both GPL-3.0). Registers were taken from the ESP32 ROM and Espressif's PHY library.

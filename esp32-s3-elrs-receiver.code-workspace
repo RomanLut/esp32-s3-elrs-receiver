@@ -5,6 +5,10 @@
 			"path": "firmware-esp8266"
 		},
 		{
+			"name": "ESP32 firmware",
+			"path": "firmware-classic"
+		},
+		{
 			"name": "Root",
 			"path": "."
 		}

@@ -9,6 +9,8 @@ An ESP-01S board (ESP8266) as a two-way **ExpressLRS 2.4 GHz receiver, without a
 This fork turns the ESP8266 demonstration, from v0.3.2 of the original, into a receiver. The firmware for the other chips is unchanged; the original description is in
 [README.upstream.md](README.upstream.md).
 
+**New: the same receiver for an ordinary ESP32 board (ESP32-WROOM-32)**. All six LoRa rates and telemetry work with a real transmitter on the bench; range and flights are not tested: see [firmware-classic](firmware-classic/README.md). The rest of this page is about the ESP-01S.
+
 > **Experimental. Read this before you connect it to anything that flies.**
 > - Tested on one ESP-01S with one ELRS 4.1 transmitter on the bench and on foot. **Not tested: a real flight controller, failsafe in flight, a flight.**
 > - It uses the radio of the ESP8266 through undocumented registers.

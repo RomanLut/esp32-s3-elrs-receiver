@@ -13,12 +13,14 @@ static struct {
     int64_t wifi_us; bool wifi_ask;      // when to open the web page (web.h); the radio asked for it
 } C;
 static uint32_t lock_ms, sure_ms;                        // when the link was found, and confirmed
+#ifndef CRSF_PORT                                        // ../firmware-classic brings its own crsf_put() and crsf_listen()
 static bool HOT crsf_put(const uint8_t *f, int n) {
     if ((int)((USS(0) >> USTXC) & 0xff) + n > 126) { C.full++; return false; }
     while (n--) USF(0) = *f++;
     return true;
 }
-#if defined(ARDUINO) && !defined(BENCH)
+#endif
+#if (defined(ARDUINO) || defined(CRSF_PORT)) && !defined(BENCH)
 static inline void crsf_hear(uint8_t) {}                 // no commands
 #else
 // BENCH: three lines "STOP" in a row and nothing between them, at 420000 baud, lead back to the commands. Once could also be part of a CRSF frame.
@@ -30,6 +32,7 @@ static void crsf_hear(uint8_t b) {
 }
 #endif
 static void HOT crsf_in(uint8_t b) { crsf_hear(b); dl_byte(b); }
+#ifndef CRSF_PORT
 // The buffer holds 128 bytes, 3 ms at full speed, and one slot is 4 to 20 ms: call this several times per slot. Long recordings and the replies empty it into `ring` meanwhile.
 static void HOT_CALL crsf_listen(void) {
     if (ring_in - ring_out > RING) { ring_out = ring_in - RING; C.in_full++; D.in_n = 0; C.stop_at = C.stops = 0; }       // the oldest bytes are gone, and what was begun before them
@@ -39,6 +42,7 @@ static void HOT_CALL crsf_listen(void) {
 #endif
     for (int n = USS(0) & 0xff; n > 0; n--) crsf_in((uint8_t)USF(0));
 }
+#endif
 // Every slot, and between two attempts to find the link.
 static void HOT_CALL crsf_tick(int64_t us) {
     C.now = C.base + us; crsf_listen();

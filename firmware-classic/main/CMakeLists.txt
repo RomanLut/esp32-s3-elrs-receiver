@@ -40,7 +40,9 @@ elseif(NOT IDF_TARGET STREQUAL "esp32" AND NOT IDF_TARGET STREQUAL "esp32c2")
 endif()
 
 if(IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32c3" OR IDF_TARGET STREQUAL "esp32s3")
-    list(APPEND sources "elrs/elrs_lora.c")
+    if(NOT FROM_PLATFORMIO)     # crsf/link.h has its own decoder
+        list(APPEND sources "elrs/elrs_lora.c")
+    endif()
     list(APPEND dependencies esp_http_server esp_netif)
     list(APPEND target_includes "elrs")
 endif()
@@ -85,6 +87,10 @@ add_custom_target(esp_sdr_build_version
     BYPRODUCTS "${version_header}"
     VERBATIM)
 add_dependencies(${COMPONENT_LIB} esp_sdr_build_version)
+if(FROM_PLATFORMIO)      # it does not run custom targets: once, when CMake configures
+    execute_process(COMMAND "${version_python}" "${PROJECT_DIR}/tools/generate_version.py"
+        --root "${PROJECT_DIR}" --profile "${IDF_TARGET}" --output "${version_header}")
+endif()
 target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 # Keep the linker guard beside the backend whose SRAM aperture it protects.

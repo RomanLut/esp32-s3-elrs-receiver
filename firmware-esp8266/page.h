@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The page of web.h. Everything is in it: there is no internet on the receiver's own network.
+// The page of web.h. Everything is in it: there is no internet on the receiver's own network. ../firmware-classic uses it too, with other values for these three.
 #pragma once
+#ifndef PAGE_BOARD
+#define PAGE_BOARD "ESP-01S"
+#define PAGE_LOCAL ", at <code>http://elrs_rx.local</code>"
+#define PAGE_SEND "d"                                    // what the browser sends as the update: a form (d) or only the file (x)
+#endif
 static const char PAGE[] PROGMEM = R"page(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ELRS receiver ESP-01S</title>
+<title>ELRS receiver )page" PAGE_BOARD R"page(</title>
 <style>
 :root{--bg:#f2f4f7;--card:#fff;--text:#1c2430;--dim:#5d6878;--line:#cfd6df;--main:#1f5fa8;--bad:#b3261e;--good:#1b6e3c}
 @media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b212a;--text:#e6eaf0;--dim:#9aa6b6;--line:#36404d;--main:#5b9be0;--bad:#ff8a80;--good:#7fd6a0}}
@@ -23,7 +28,7 @@ progress{width:100%;height:14px;margin-top:12px}
 output{display:block;margin-top:12px;min-height:1.45em;overflow-wrap:anywhere}.bad{color:var(--bad)}.good{color:var(--good)}
 code{overflow-wrap:anywhere}
 </style></head><body><main>
-<h1>ELRS receiver ESP-01S</h1>
+<h1>ELRS receiver )page" PAGE_BOARD R"page(</h1>
 <p class="dim" id="state">Loading&hellip;</p>
 
 <section><h2>Receiver</h2><form id="config">
@@ -34,13 +39,13 @@ code{overflow-wrap:anywhere}
 <button>Save</button><output></output></form></section>
 
 <section><h2>Home network</h2><form id="home">
-<p class="dim">Optional. The receiver then joins this network, at <code>http://elrs_rx.local</code>. If that fails for 30 seconds it opens its own.</p>
+<p class="dim">Optional. The receiver then joins this network)page" PAGE_LOCAL R"page(. If that fails for 30 seconds it opens its own.</p>
 <label>Name<input id="ssid" list="nets" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false"><datalist id="nets"></datalist></label>
 <label>Password<input id="pass" type="password" maxlength="64" autocomplete="off"></label>
 <button>Save</button><button type="button" class="second" id="scan">Search</button><button type="button" class="second" id="forget">Forget</button><output></output></form></section>
 
 <section><h2>Firmware update</h2><form id="update">
-<label>File<input id="file" type="file" accept=".bin"><small><code>firmware.bin</code> for the ESP-01S. The settings stay.</small></label>
+<label>File<input id="file" type="file" accept=".bin"><small><code>firmware.bin</code> for the )page" PAGE_BOARD R"page(. The settings stay.</small></label>
 <button>Update</button><progress id="bar" max="1" value="0" hidden></progress><output></output></form></section>
 
 <section><h2>Finish</h2><p class="dim">The receiver works again after a restart. Settings count from then on.</p>
@@ -66,7 +71,7 @@ $('update').onsubmit=e=>{e.preventDefault();const f=e.target,x=$('file').files[0
  q.upload.onprogress=p=>{bar.value=p.loaded/p.total};
  q.onload=()=>{b.disabled=false;bar.hidden=true;say(f,q.responseText,q.status==200)};
  q.onerror=()=>{b.disabled=false;bar.hidden=true;say(f,'The connection broke. The old firmware is still there; try again',false)};
- q.open('POST','/update');q.setRequestHeader('X-Page','1');q.setRequestHeader('X-Size',x.size);q.send(d)};
+ q.open('POST','/update');q.setRequestHeader('X-Page','1');q.setRequestHeader('X-Size',x.size);q.send()page" PAGE_SEND R"page()};
 $('reboot').onsubmit=e=>{e.preventDefault();post(e.target,'/reboot',{now:1})};
 load(true);
 </script></body></html>

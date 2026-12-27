@@ -72,6 +72,10 @@ extern void rom_pbus_xpd_rx_on(int);
 extern void rom_pbus_xpd_tx_off(void);
 extern void rom_set_rxclk_en(int);
 
+#ifdef ELRS_CRSF      /* crsf/receiver.h: the serial port belongs to the flight controller */
+static bool crsf_say(const void *data, size_t n);
+#define burst_serial_send crsf_say
+#endif
 static void reply(const char *fmt, ...) {
     char text[256];
     va_list ap;
@@ -239,6 +243,9 @@ static void tune_rx(unsigned mhz) {
 /* receive tuning: 4 MHz (fs/4) below channel 2400.4 + ch; tune_shift (1/1024 MHz) puts a transmitter with another crystal in the middle of the filter */
 static int tune_shift;
 #define ELRS_TUNE_CH(ch) rom_set_rf_freq_offset(rtc_clk_xtal_freq_get() == 26 ? 1 : rtc_clk_xtal_freq_get() == 24 ? 2 : 0, 2396 + (ch), 410 + tune_shift)
+#ifdef ELRS_CRSF
+#include "crsf/receiver.h"
+#else
 #include "elrs_setup.h"
 #include "elrs_cmd.h"
 
@@ -358,3 +365,4 @@ void app_main(void) {
     elrs_autorun();
     burst_serial_serve(command);
 }
+#endif

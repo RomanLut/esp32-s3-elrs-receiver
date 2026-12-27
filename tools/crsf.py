@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Shows the CRSF output of a receiver (420000 baud): python3 tools/crsf.py PORT [seconds]. Needs pyserial.
+--bench: (only the esp32_bench firmware) 921600 baud, for USB chips that cannot do 420000, such as the CP2102. Needs the seconds.
 --telemetry: play a flight controller too, with made-up battery, GPS, attitude, height and flight mode values that change slowly.
 --stop: (only the esp01s_bench firmware) leave the ESP8266 receiver's CRSF mode afterwards, so that it takes commands again at 921600 baud."""
 import struct
@@ -75,9 +76,11 @@ def signed(x):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     port = serial.Serial()
-    port.port, port.baudrate, port.timeout, port.dtr, port.rts = args[0], 420000, 0.02, False, False
+    port.port, port.baudrate, port.timeout, port.dtr, port.rts = args[0], 921600 if "--bench" in sys.argv else 420000, 0.02, False, False
     port.open()
     seconds = float(args[1]) if len(args) > 1 else 1e9
+    if "--bench" in sys.argv:
+        port.write(b"\nCRSF %d\n" % seconds)
     parser, start, shown, last = Parser(), time.time(), time.time(), None
     send, step, next_send = "--telemetry" in sys.argv, 0, time.time()
     count, link, chan, low, high, gap = 0, None, None, [9999] * 16, [0] * 16, 0
