@@ -44,15 +44,16 @@ static esp_err_t web_page(httpd_req_t *r) { httpd_resp_set_type(r, "text/html");
 static esp_err_t web_config(httpd_req_t *r) {
     char s[420], uid[32] = "", name[80]; if (S.bound) snprintf(uid, sizeof uid, "%u,%u,%u,%u,%u,%u", S.uid[0], S.uid[1], S.uid[2], S.uid[3], S.uid[4], S.uid[5]);
     web_quote(name, sizeof name, S.ssid); httpd_resp_set_type(r, "application/json"); httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-    snprintf(s, sizeof s, "{\"bound\":%s,\"uid\":\"%s\",\"tlm\":%s,\"model\":%d,\"after\":%u,\"ssid\":%s,\"build\":\"" __DATE__ " " __TIME__ "\"}", S.bound ? "true" : "false", uid, tlm_on ? "true" : "false", elrs_model == 255 ? -1 : elrs_model, S.after, name);
+    snprintf(s, sizeof s, "{\"bound\":%s,\"uid\":\"%s\",\"tlm\":%s,\"power\":%d,\"max\":%d,\"model\":%d,\"after\":%u,\"ssid\":%s,\"build\":\"" __DATE__ " " __TIME__ "\"}", S.bound ? "true" : "false", uid, tlm_on ? "true" : "false", tlm_powers[tlm_power].mw, tlm_powers[TLM_POWERS - 1].mw, elrs_model == 255 ? -1 : elrs_model, S.after, name);
     return httpd_resp_sendstr(r, s);
 }
 static esp_err_t web_save(httpd_req_t *r) {
     if (web_refused(r)) return ESP_OK;
-    char p[400], m[12], a[12], t[4]; int model = 255, after = 0; if (!web_form(r)) return web_say(r, "400 Bad Request", "Not saved. Too long");
-    web_arg("phrase", p, sizeof p); web_arg("model", m, sizeof m); web_arg("after", a, sizeof a); web_arg("tlm", t, sizeof t);
+    char p[400], m[12], a[12], t[4], w[12]; int model = 255, after = 0, mw = 0; if (!web_form(r)) return web_say(r, "400 Bad Request", "Not saved. Too long");
+    web_arg("phrase", p, sizeof p); web_arg("model", m, sizeof m); web_arg("after", a, sizeof a); web_arg("tlm", t, sizeof t); web_arg("power", w, sizeof w);
     if (*m && !web_number(m, 0, 63, &model)) return web_say(r, "400 Bad Request", "Not saved. The receiver number is 0 to 63, or empty");
     if (*a && !web_number(a, AFTER_LEAST, 65535, &after)) return web_say(r, "400 Bad Request", "Not saved. The Wi-Fi time is 20 to 65535 seconds, or empty");
+    if (*w && !(web_number(w, 1, 255, &mw) && tlm_power_set(mw))) return web_say(r, "400 Bad Request", "Not saved. The telemetry power is 10, 25, 50, 100 or 130 mW");
     const bool back = *p && !after; if (back) after = AFTER_USUAL;        // a new phrase with a mistake in it needs a way back to this page
     S.after = (uint16_t)after; elrs_model = (uint8_t)model; tlm_on = *t == '1'; if (*p) { uid_from_text(p, S.uid); S.bound = true; }
     return settings_store() ? web_say(r, "200 OK", back ? "Saved. Wi-Fi after 60 s is on again, in case the new phrase has a mistake" : "Saved") : web_say(r, "500 Internal Server Error", "The flash memory did not take it");

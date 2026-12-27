@@ -97,7 +97,15 @@ static void hw_seek(unsigned turn, int echo) { gain_missed = 0; gain_set(echo ? 
 #define TPWR  0x3ff46004u      // calibrated level the RF test library subtracts from the back-off
 #define TCONV 0x3ff460a0u      // converter force bits
 extern void txcal_debuge_mode(unsigned), ram_txcal_work_mode(void);
-enum { TONES = 512, ATT_MIN = 98 };               // frequency steps per symbol at SF8: 2 per chip, so always 1920/13 CPU cycles each
+// Telemetry power. The back-off, in 0.25 dB, counts from the highest level the PHY library sets for a tone (0), and the library's own calibration of each chip is in it. Measured with an SDR receiver on
+// one module, relative to its own Wi-Fi frames (12 Mbit/s, set to 11 to 16.5 dBm): 0 is 19.3 dBm, below that it goes down 0.25 dB per step. Above it the output stage saturates: 1.7 dB more at -10,
+// 2.0 dB at -14, 2.4 dB at -18, where the range ends. The steps are good to 0.3 dB, the level as a whole to about 1 dB against the Wi-Fi level, which is only the chip's own setting: no power meter.
+// Beside the channel and at the synthesizer's frequency nothing was found above -35 dB, at any of these powers.
+static const struct { uint8_t mw; int8_t back; } tlm_powers[] = {{10, 38}, {25, 22}, {50, 10}, {100, -4}, {130, -14}};
+enum { TLM_POWERS = 5, TLM_POWER_USUAL = 3 };
+static int tlm_power = TLM_POWER_USUAL, tx_back = -4;
+static bool tlm_power_set(int mw) { for (int i = 0; i < TLM_POWERS; i++) if (tlm_powers[i].mw == mw) { tlm_power = i; tx_back = tlm_powers[i].back; return true; } return false; }
+enum { TONES = 512 };               // frequency steps per symbol at SF8: 2 per chip, so always 1920/13 CPU cycles each
 static uint16_t tone_up[TONES], tone_down[TONES]; static const void *tone_for;
 static struct { unsigned sent, late, slow; int setup, back, off, att; } T;      // us: the longest preparation, the way back; worst lateness of a step in cycles
 // The receiver's synthesizer stays 2.4 MHz below the channel, so what leaks of it falls outside; the tone is 2.4 MHz above it.
@@ -125,7 +133,7 @@ static int IRAM_ATTR __attribute__((noinline)) tone_play(uint32_t at, uint32_t o
 static void HOT hw_reply(int64_t launch, int ch) {
     tone_table(); const int64_t t0 = esp_timer_get_time();
     ELRS_TUNE_FAST(2398u + (unsigned)ch); const uint32_t tone0 = DPORT_REG_READ(TONE1) & ~BIT(18), frac0 = REG_READ(TFRAC), conv0 = DPORT_REG_READ(TCONV); txcal_debuge_mode(0);
-    int att = 123 - (int8_t)DPORT_REG_READ(TPWR); att = att < ATT_MIN ? ATT_MIN : att > 127 ? 127 : att; T.att = att;      // the level of esp_phy_wifi_tx_tone(1, ch, 80), and never above it
+    int att = 43 + tx_back - (int8_t)DPORT_REG_READ(TPWR); att = att < 0 ? 0 : att > 127 ? 127 : att; T.att = att;      // the level of esp_phy_wifi_tx_tone(1, ch, tx_back)
     REG_WRITE(TFRAC, frac0 & ~3u); const uint32_t on = (tone0 & 0xf0000000u) | BIT(18) | ((unsigned)-att & 255) << 10; const int64_t ready = esp_timer_get_time(); const int took = (int)(ready - t0); if (took > T.setup) T.setup = took;
     if (launch - ready > 500) core_nap(launch - 300);
     portDISABLE_INTERRUPTS(); const int64_t left = launch - esp_timer_get_time();
@@ -139,6 +147,7 @@ static struct { bool bound; uint8_t uid[6]; uint16_t after; char ssid[33], pass[
 static void settings_load(void) {
     nvs_handle_t h; uint8_t v; size_t n = 6; S.after = AFTER_USUAL; S.rate = -1; if (nvs_open("elrs", NVS_READONLY, &h) != ESP_OK) return;
     S.bound = nvs_get_blob(h, "uid", S.uid, &n) == ESP_OK && n == 6; if (nvs_get_u8(h, "model", &v) == ESP_OK && v < 64) elrs_model = v; if (nvs_get_u8(h, "tlm", &v) == ESP_OK) tlm_on = v != 0;
+    if (nvs_get_u8(h, "power", &v) == ESP_OK) tlm_power_set(v);
     nvs_get_u16(h, "after", &S.after); n = sizeof S.ssid; if (nvs_get_str(h, "ssid", S.ssid, &n) != ESP_OK) S.ssid[0] = 0; n = sizeof S.pass; if (nvs_get_str(h, "pass", S.pass, &n) != ESP_OK) S.pass[0] = 0;
     if (nvs_get_u8(h, "rate", &v) == ESP_OK) for (int k = 0; k < RATES; k++) if (elrs_rates[k].code == v) S.rate = k;
     nvs_close(h);
@@ -146,7 +155,7 @@ static void settings_load(void) {
 static bool settings_store(void) {
     nvs_handle_t h; if (nvs_open("elrs", NVS_READWRITE, &h) != ESP_OK) return false;
     bool ok = S.bound ? nvs_set_blob(h, "uid", S.uid, 6) == ESP_OK : (nvs_erase_key(h, "uid"), true);
-    ok &= nvs_set_u8(h, "model", elrs_model) == ESP_OK && nvs_set_u8(h, "tlm", tlm_on) == ESP_OK && nvs_set_u16(h, "after", S.after) == ESP_OK && nvs_set_str(h, "ssid", S.ssid) == ESP_OK && nvs_set_str(h, "pass", S.pass) == ESP_OK;
+    ok &= nvs_set_u8(h, "model", elrs_model) == ESP_OK && nvs_set_u8(h, "tlm", tlm_on) == ESP_OK && nvs_set_u8(h, "power", tlm_powers[tlm_power].mw) == ESP_OK && nvs_set_u16(h, "after", S.after) == ESP_OK && nvs_set_str(h, "ssid", S.ssid) == ESP_OK && nvs_set_str(h, "pass", S.pass) == ESP_OK;
     ok &= nvs_commit(h) == ESP_OK; nvs_close(h); return ok;
 }
 static void hw_keep_rate(int k) {                 // once per link at a new rate: the link stands still for a few ms
@@ -180,7 +189,7 @@ void app_main(void) {
     ESP_ERROR_CHECK(e); ESP_ERROR_CHECK(esp_event_loop_create_default()); settings_load();
     gpio_config(&(gpio_config_t){.pin_bit_mask = 1ull << PIN_BUTTON, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE}); gpio_reset_pin((gpio_num_t)PIN_LED); gpio_set_direction((gpio_num_t)PIN_LED, GPIO_MODE_OUTPUT);
 #ifdef ELRS_BENCH
-    bench_begin();
+    bench_begin(); if (bench_wifi_asked()) bench_wifi();
     if (web_asked()) { xTaskCreate(bench_tunnel, "tunnel", 4096, NULL, 3, NULL); web_run(); }
 #else
     if (web_asked() || !S.bound) web_run();       // does not return

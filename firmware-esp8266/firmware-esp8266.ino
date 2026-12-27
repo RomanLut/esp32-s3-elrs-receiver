@@ -6,7 +6,7 @@
 // Settings and firmware update: a web page (web.h). The commands below are only in the BENCH build.
 // Commands, 921600 baud: BIND <binding phrase> | UID <12 hex digits> | BIND - (forget) | RUN [seconds] [threshold] | G rf vga (gain) | ?
 // DIAG [seconds] [threshold] [channel] (250 Hz only: list every packet heard) | OFS lo hi (accepted frequency offset) | VER 3 or 4 (ExpressLRS version; 3: only RUN and DIAG, only with Wide switches, untested) | BOOT (flash mode, power cycle afterwards)
-// TLM ON or TLM OFF (in CRSF: telemetry from the flight controller to the radio, stored; ON as delivered. OFF: nothing is transmitted)
+// TLM ON or TLM OFF (in CRSF: telemetry from the flight controller to the radio, stored; ON as delivered. OFF: nothing is transmitted) | POWER 10, 25, 50, 100 or 160 (mW, of the telemetry, stored)
 // CRSF [seconds] (output now; without seconds until three lines STOP at 420000 baud) | CRSF ON or CRSF OFF (start at power-on, stored)
 // MODEL 0 to 63 or MODEL OFF (Model Match: the receiver number set in the radio, for CRSF, stored)
 #include <Arduino.h>
@@ -491,7 +491,7 @@ static bool sampling() {                                 // the recording loop m
 #include "update.h"
 #endif
 static bool tlm_on = true;                               // telemetry
-// Settings at 7 (BENCH: CRSF at power-on, 0 = off), 8 (Model Match number) and 11 (telemetry: 0 = off), each with a check byte 2 further on. The sector can hold remains of an earlier
+// Settings at 7 (BENCH: CRSF at power-on, 0 = off), 8 (Model Match number) 11 (telemetry: 0 = off) and 12 (its power in mW), each with a check byte 2 further on. The sector can hold remains of an earlier
 // firmware (on an ESP-01S the original AT firmware had left text there), so a value counts only with its check byte.
 static int setting(int at) { const int v = EEPROM.read(at); return EEPROM.read(at + 2) == (v ^ 0xA5) ? v : -1; }
 static bool setting_store(int at, uint8_t v) { EEPROM.write(at, v); EEPROM.write(at + 2, v ^ 0xA5); const bool ok = EEPROM.commit(); SAY(ok ? "OK stored\n" : "ERR flash\n"); return ok; }
@@ -541,7 +541,7 @@ static void settings_load() {
     EEPROM.begin(SETTINGS); home_load();
     if (EEPROM.read(0) == 0xE1) { uint8_t u[6]; for (int i = 0; i < 6; i++) u[i] = EEPROM.read(1 + i); link_from_uid(u); }
     if (setting(8) >= 0 && setting(8) < 64) elrs_model = setting(8);
-    tlm_on = setting(11) != 0;
+    tlm_on = setting(11) != 0; tlm_power_set(setting(12));
 }
 static void wifi_quiet() {                               // no scan, no connection: the station has nothing to send
     WiFi.persistent(false); wifi_station_set_auto_connect(0); WiFi.setAutoReconnect(false);
@@ -593,6 +593,7 @@ void loop() {
     } else if (sscanf(l, "OFS %d %d", &a, &b) == 2 && a < b) { ofs_lo = a; ofs_hi = b; Serial.printf("OK offset\n");
     } else if (!strcmp(l, "CRSF ON") || !strcmp(l, "CRSF OFF")) { setting_store(7, l[6] == 'N');
     } else if (!strcmp(l, "TLM ON") || !strcmp(l, "TLM OFF")) { tlm_on = l[5] == 'N'; setting_store(11, tlm_on);
+    } else if (sscanf(l, "POWER %d", &a) == 1) { if (tlm_power_set(a)) setting_store(12, (uint8_t)a); else Serial.printf("ERR %d mW now. Possible: 10, 25, 50, 100, 160\n", tlm_powers[tlm_power].mw);
     } else if (!strcmp(l, "MODEL OFF") || (sscanf(l, "MODEL %d", &a) == 1 && a >= 0 && a < 64)) { elrs_model = l[6] == 'O' ? 255 : a; setting_store(8, elrs_model);
     } else if (!strncmp(l, "CRSF", 4)) { a = 0; sscanf(l + 4, "%d", &a); if (seed < 0) Serial.printf("ERR not bound\n"); else if (otaver == 3) Serial.printf("ERR only with VER 4\n"); else crsf_run(constrain(a, 0, 3600));
     } else if (!strcmp(l, "BOOT")) { Serial.printf("OK flash mode\n"); Serial.flush(); delay(50); ESP.rebootIntoUartDownloadMode();

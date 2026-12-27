@@ -21,7 +21,7 @@ This fork turns the ESP8266 demonstration and the ESP32 receiver, from v0.3.2 of
 > **Experimental. Read this before you connect it to anything that flies.**
 > - Tested with one board of a kind and one ELRS 4.1 transmitter. **Not tested on any of them: a real flight controller, failsafe in flight, a flight.**
 > - It uses the Wi-Fi radio through undocumented registers.
-> - With telemetry on, as delivered, it **transmits**: the ESP8266 with about 100 mW (estimated), the ESP32 with a power that has not been measured. Neither have harmonics and other unwanted emissions. Following your local radio rules is up to you.
+> - With telemetry on, as delivered, it **transmits**, with about 100 mW. The power can be set, from 10 mW to 160 mW (ESP8266) or 130 mW (ESP32). Harmonics and other unwanted emissions have not been measured. Following your local radio rules is up to you.
 > - A receiver with a LoRa chip is better in every way: range, tested behaviour, features.
 
 **Contents:** [Supported modes](#supported-modes) · [Schematics](#schematics) · [Antenna](#antenna) · [Flashing](#flashing-the-first-time) ·
@@ -227,7 +227,10 @@ Once the receiver has had a link, the page never opens by itself until the next 
 | Start Wi-Fi after | 20 seconds or more. Empty: only the radio opens the page. **Then a receiver that finds no link can only be reached by flashing it again**, or on the ESP32 with the BOOT button |
 | Receiver number | for Model Match, 0 to 63, the same as in the radio. With another number no channels come out |
 | Telemetry | off: the receiver never transmits as a receiver, only for this page |
+| Telemetry power | 10, 25, 50, 100 or 160 mW; on the ESP32 the last one is 130 mW. 100 mW as delivered. The highest setting is all that the chip gives, and more than many countries allow. The range of the channels does not depend on it |
 | Home network | the receiver joins your network instead, at http://elrs_rx.local. If that fails for 30 seconds it opens its own |
+
+The telemetry power was compared with the board's own Wi-Fi frames, on one board of each chip, not measured with a power meter. For the five settings, give or take 2 dB: D1 mini 10.5, 13.7, 18.1, 20.2 and 22.1 dBm; ESP32-WROOM-32 10, 14, 17, 20 and 21 dBm.
 
 `python3 tools/crsf.py PORT` shows the channels on a computer. With `--telemetry` it also sends made-up telemetry, as a flight controller would. Connect the adapter's RX to the TX of the receiver, its TX to the RX, and GND.
 It has to manage 420000 baud, which the CP2102 cannot. An ESP32 development board shows the channels on its own USB port. On the D1 mini that takes the test firmware: environment `d1mini_bench` in PlatformIO.

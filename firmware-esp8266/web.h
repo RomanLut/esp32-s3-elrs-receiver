@@ -18,7 +18,7 @@ static bool web_on; static ESP8266WebServer web(80); static DNSServer web_dns;
 static bool web_joining; static uint32_t web_since, web_reboot;      // web_reboot: restart at this time, 0 = not
 static size_t up_at; static bool up_ok; static String up_error;
 
-static void web_restart() { uint32_t w = WEB_ASK; ESP.rtcUserMemoryWrite(WEB_ASK_AT, &w, 4); ESP.restart(); for (;;) delay(10); }
+static void web_restart() { tx_scale_back(); uint32_t w = WEB_ASK; ESP.rtcUserMemoryWrite(WEB_ASK_AT, &w, 4); ESP.restart(); for (;;) delay(10); }
 static bool web_asked() { uint32_t w = 0; if (!ESP.rtcUserMemoryRead(WEB_ASK_AT, &w, 4) || w != WEB_ASK) return false; w = 0; ESP.rtcUserMemoryWrite(WEB_ASK_AT, &w, 4); return true; }
 
 static String web_quote(const char *s) {
@@ -32,7 +32,7 @@ static void web_say(int code, const char *text) { web.send(code, "text/plain", t
 static void web_config() {
     String s = "{\"bound\":"; s += seed >= 0 ? "true" : "false"; s += ",\"uid\":\"";
     if (seed >= 0) for (int i = 0; i < 6; i++) { if (i) s += ','; s += EEPROM.read(1 + i); }
-    s += "\",\"tlm\":"; s += tlm_on ? "true" : "false"; s += ",\"model\":"; s += elrs_model == 255 ? -1 : (int)elrs_model;
+    s += "\",\"tlm\":"; s += tlm_on ? "true" : "false"; s += ",\"power\":"; s += tlm_powers[tlm_power].mw; s += ",\"max\":"; s += tlm_powers[TLM_POWERS - 1].mw; s += ",\"model\":"; s += elrs_model == 255 ? -1 : (int)elrs_model;
     s += ",\"after\":"; s += home.after; s += ",\"ssid\":"; s += web_quote(home.ssid); s += ",\"build\":\"" __DATE__ " " __TIME__ "\",\"space\":"; s += ESP.getFreeSketchSpace(); s += "}";
     web.sendHeader("Cache-Control", "no-store"); web.send(200, "application/json", s);
 }
@@ -47,13 +47,14 @@ static void uid_from_text(const String &t, uint8_t u[6]) {
 static bool web_number(const String &t, int least, int most, int *v) { char *e; if (!t.length()) return false; const long x = strtol(t.c_str(), &e, 10); if (*e || x < least || x > most) return false; *v = (int)x; return true; }
 static void web_save() {
     if (web_refused()) return;
-    int model = 255, after = 0; const String m = web.arg("model"), a = web.arg("after"), p = web.arg("phrase");
+    int model = 255, after = 0; const String m = web.arg("model"), a = web.arg("after"), p = web.arg("phrase"), w = web.arg("power");
     if (m.length() && !web_number(m, 0, 63, &model)) return web_say(400, "Not saved. The receiver number is 0 to 63, or empty");
     if (a.length() && !web_number(a, AFTER_LEAST, 65535, &after)) return web_say(400, "Not saved. The Wi-Fi time is 20 to 65535 seconds, or empty");
+    if (w.length() && !tlm_power_set(w.toInt())) return web_say(400, "Not saved. The telemetry power is 10, 25, 50, 100 or 160 mW");
     // A new phrase with a mistake in it and no way back to this page would leave only the flash button.
     const bool back = p.length() && !after; if (back) after = AFTER_USUAL;
     bool ok = true; home.after = (uint16_t)after; ok &= home_store();
-    tlm_on = web.arg("tlm") == "1"; ok &= setting_store(11, tlm_on); elrs_model = (uint8_t)model; ok &= setting_store(8, elrs_model);
+    tlm_on = web.arg("tlm") == "1"; ok &= setting_store(11, tlm_on); ok &= setting_store(12, tlm_powers[tlm_power].mw); elrs_model = (uint8_t)model; ok &= setting_store(8, elrs_model);
     if (p.length()) { uint8_t u[6]; uid_from_text(p, u); ok &= store(u); }
     web_say(ok ? 200 : 500, !ok ? "The flash memory did not take it" : back ? "Saved. Wi-Fi after 60 s is on again, in case the new phrase has a mistake" : "Saved");
 }

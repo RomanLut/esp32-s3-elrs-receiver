@@ -8,7 +8,7 @@ controller, **telemetry** back to the radio, settings and firmware updates on a 
 
 > **Experimental, and newer than the ESP-01S receiver. Do not fly with it.**
 > - Tested with one board and one ELRS 4.1 transmitter, on the same desk. **Not tested: range, a real flight controller, failsafe, long runs, a flight.** See [What was tested](#what-was-tested).
-> - With telemetry on, as delivered, it transmits. The power and unwanted emissions have not been measured. Following your local radio rules is up to you.
+> - With telemetry on, as delivered, it transmits with about 100 mW. The [web page](../README.md#web-page) sets the power, from 10 to 130 mW. Harmonics and other unwanted emissions have not been measured. Following your local radio rules is up to you.
 > - A receiver with a LoRa chip is better in every way.
 
 This is the PlatformIO build. The same folder built with `idf.py` is still the original project's receiver, described in [README.upstream.md](../README.upstream.md).
@@ -55,6 +55,7 @@ Telemetry from the flight controller can come in on either port, but connect onl
 | Link, channels and replies, all six rates | on a board, transmitter on the same desk, 1:4 | see the table under [Supported modes](#supported-modes). The channels follow the sticks |
 | Change of the packet rate while linked | on a board, through all six rates | the receiver follows by itself |
 | Telemetry | on a board, made-up flight controller values | arrives at the radio and at its Bluetooth output |
+| Telemetry power | on one board, compared with its own Wi-Fi frames by an SDR receiver | 10, 14, 17, 20 and 21 dBm for 10, 25, 50, 100 and 130 mW, give or take 2 dB. Link quality at the radio 100 at 10, 100 and 130 mW (150 Hz, same desk) |
 | Web page, settings, update | on a board, through the serial port | all correct; damaged and foreign files are refused |
 | Binding on the web page | on a board, over Wi-Fi | works. An update over Wi-Fi has not been tried |
 | Return after a lost link | on a board, transmitter off for 10 seconds, once, at 150 Hz | link back about 3 seconds after the transmitter was on again |

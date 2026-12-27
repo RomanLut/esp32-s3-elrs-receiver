@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bench build (platformio.ini, env esp32_bench): text commands on UART0. BIND phrase | BIND - | RUN seconds | CRSF seconds (with CRSF on UART0 too) | MODEL n (-1 off) | TLM 0/1 | GAIN code (-1: by itself) | GAINS (levels at several gains) |
-// LOG (events of the last run) | SPEED (of the decoder's inner parts) | WIFI (the web page) | ? Measurements only; the receiver itself is the same.
+// Bench build (platformio.ini, env esp32_bench): text commands on UART0. BIND phrase | BIND - | RUN seconds | CRSF seconds (with CRSF on UART0 too) | MODEL n (-1 off) | TLM 0/1 | POWER mW | GAIN code (-1: by itself) | GAINS (levels at several gains) |
+// LOG (events of the last run) | SPEED (of the decoder's inner parts) | TXTEST, TXSTEP and WIFITEST (below, for the calibration of the power) | WIFI (the web page) | ? Measurements only; the receiver itself is the same.
 #pragma once
 #include "esp_ipc.h"
 static int bench_poll(char *l, int room) {        // a line, or 0
@@ -76,6 +76,31 @@ static void bench_speed(void) {
     }
     reply("END\n");
 }
+// TXTEST channel back-off(0.25 dB) seconds: telemetry packets one after another on one channel
+static void bench_tx(int ch, int back, int seconds) {
+    const elrs_rate_t *const was = rp; const int back_was = tx_back; for (int k = 0; k < RATES; k++) if (elrs_rates[k].hz == 250) rp = &elrs_rates[k];
+    tx_back = back; memset(&T, 0, sizeof T); static const uint16_t mid[7] = {8, 16, DOWN, DOWN, QUARTER, 1, 1}; const int64_t end = hw_now() + seconds * 1000000ll; char l[8];
+    while (hw_now() < end && !bench_poll(l, sizeof l)) { memset(plan, 0, 28); memcpy(plan + 14, mid, 14); for (int i = 21; i < 43; i++) plan[i] = (uint16_t)(esp_random() & ((1u << rp->sf) - 1)); plan_n = 43; hw_reply(hw_now() + 900, ch); esp_task_wdt_reset(); }
+    reply("OK TXTEST packets=%u late=%u slow=%u attenuation %d, level register %d\n", T.sent, T.late, T.slow, T.att, (int)(int8_t)DPORT_REG_READ(TPWR)); rp = was; tx_back = back_was; tone_for = NULL;
+}
+// TXSTEP channel seconds and eight attenuations of 0 to 63 (0.25 dB): the same packets, but each eighth of a chirp's frequencies has its own level. So one short recording shows the curve of the power.
+static void bench_step(const char *l) {
+    int c, s, a[8]; if (sscanf(l, "%d %d %d %d %d %d %d %d %d %d", &c, &s, a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7) != 10) { reply("ERR numbers\n"); return; }
+    for (int k = 0; k < RATES; k++) if (elrs_rates[k].hz == 250) rp = &elrs_rates[k];
+    tone_for = NULL; tone_table(); const int all = 2 << rp->sf; for (int j = 0; j < all; j++) { tone_up[j] |= (uint16_t)((-a[j * 8 / all] & 63) << 10); tone_down[j] |= (uint16_t)((-a[7 - j * 8 / all] & 63) << 10); }
+    bench_tx(c, 21 + (int8_t)DPORT_REG_READ(TPWR), s);       // attenuation 64: these six bits are 0 in it, and those of the table count
+}
+// WIFITEST channel power(0.25 dBm) seconds rate(10: 12 Mbit/s): Wi-Fi frames as a reference for the power. In a start of its own, because the receiver has no Wi-Fi interface.
+static RTC_NOINIT_ATTR struct { uint32_t mark; int ch, power, seconds, rate; } bench_w;
+static bool bench_wifi_asked(void) { const bool y = bench_w.mark == 0x57494649; bench_w.mark = 0; return y; }
+static void bench_wifi(void) {
+    const wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT(); ESP_ERROR_CHECK(esp_wifi_init(&cfg)); ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM)); ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    const esp_err_t e = esp_wifi_config_80211_tx_rate(WIFI_IF_STA, (wifi_phy_rate_t)bench_w.rate); ESP_ERROR_CHECK(esp_wifi_start()); esp_wifi_set_ps(WIFI_PS_NONE); esp_wifi_set_channel((uint8_t)bench_w.ch, WIFI_SECOND_CHAN_NONE); esp_wifi_set_max_tx_power((int8_t)bench_w.power);
+    int8_t got = 0; esp_wifi_get_max_tx_power(&got); static uint8_t f[1200]; memset(f, 0xA5, sizeof f); static const uint8_t head[24] = {0x08, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 1, 0, 0}; memcpy(f, head, 24);
+    unsigned n = 0, bad = 0; const int64_t end = esp_timer_get_time() + bench_w.seconds * 1000000ll; char l[8]; reply("OK sending\n");
+    while (esp_timer_get_time() < end && !bench_poll(l, sizeof l)) { if (esp_wifi_80211_tx(WIFI_IF_STA, f, sizeof f, false) == ESP_OK) n++; else { bad++; vTaskDelay(1); } }
+    reply("OK WIFITEST frames=%u waits=%u power %d of 4 per dBm, rate setting %d\n", n, bad, got, (int)e); vTaskDelay(20); esp_restart();
+}
 static void bench(void) {
     reply("gain_max %u\n", gain_max);
     for (char l[200];;) {
@@ -88,12 +113,16 @@ static void bench(void) {
             F.lock_ms -= F.lock_ms ? (int)(t / 1000) : 0; if (F.spare_min == 1 << 30) F.spare_min = 0; F.sure_ms -= F.sure_ms ? (int)(t / 1000) : 0; bench_report(v);
         } else if (sscanf(l, "MODEL %d", &v) == 1) { elrs_model = v < 0 ? 255 : (uint8_t)v; reply(settings_store() ? "OK\n" : "ERR flash\n"); }
         else if (sscanf(l, "TLM %d", &v) == 1) { tlm_on = v; reply(settings_store() ? "OK\n" : "ERR flash\n"); }
+        else if (sscanf(l, "POWER %d", &v) == 1) reply(!tlm_power_set(v) ? "ERR 10, 25, 50, 100 or 130\n" : settings_store() ? "OK\n" : "ERR flash\n");
         else if (sscanf(l, "GAIN %d", &v) == 1) { gain_fixed = false; if (v >= 0) { gain_code = (unsigned)v; apply_gain(); gain_fixed = true; } else gain_set(GAIN_HIGH); reply("OK gain %u\n", gain_code); }
         else if (!strcmp(l, "LOG")) { for (unsigned n = bench_logged > 700 ? bench_logged - 700 : 0, k; k = n % 700, n < bench_logged; n++) reply("%d %c %d.%d %d %d.%d %d\n", bench_log[k].t, bench_log[k].what, (int)bench_log[k].a, abs((int)(bench_log[k].a * 10)) % 10, (int)bench_log[k].b, (int)bench_log[k].c, abs((int)(bench_log[k].c * 10)) % 10, (int)bench_log[k].d); reply("END\n"); }
         else if (sscanf(l, "DUMP %d", &v) == 1) bench_dump(v);
         else if (sscanf(l, "CRSF %d", &v) == 1) {      // as RUN, but UART0 is a port for the flight controller meanwhile. Two lines of text come before and after it
             reply("OK\n"); uart_wait_tx_done(UART_NUM_0, 100); port_first = 0; memset(&T, 0, sizeof T); const int keep = rate_last; link_begin(); rate_last = keep; C.lost_us = C.now = hw_now(); bench_end = C.now + v * 1000000ll; while (!C.stop) link_run(); bench_end = 0; port_first = 1; bench_report(v);
         } else if (!strcmp(l, "GAINS")) bench_gains(); else if (!strcmp(l, "SPEED")) bench_speed();
+        else if (!strncmp(l, "TXTEST ", 7)) { int c = 29, b = 80, s = 5; sscanf(l + 7, "%d %d %d", &c, &b, &s); bench_tx(c < 2 ? 2 : c > 79 ? 79 : c, b < -40 ? -40 : b > 127 ? 127 : b, s); }
+        else if (!strncmp(l, "TXSTEP ", 7)) bench_step(l + 7);
+        else if (!strncmp(l, "WIFITEST ", 9)) { int c = 5, b = 52, s = 5, r = 10; sscanf(l + 9, "%d %d %d %d", &c, &b, &s, &r); bench_w.ch = c; bench_w.power = b; bench_w.seconds = s; bench_w.rate = r; bench_w.mark = 0x57494649; vTaskDelay(20); esp_restart(); }
         else if (!strcmp(l, "WIFI")) { reply("OK restarting into the web page\n"); vTaskDelay(20); web_restart(); }
         else reply("%s, rate %d, telemetry %d, model %d, gain %u of %u\nEND\n", S.bound ? "bound" : "not bound", S.rate < 0 ? 0 : elrs_rates[S.rate].hz, tlm_on, elrs_model == 255 ? -1 : elrs_model, gain_code, gain_max);
     }

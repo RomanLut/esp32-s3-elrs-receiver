@@ -16,9 +16,15 @@ extern "C" { void NmiTimSetFunc(void (*)(void)); void set_txdc_pbus(int gain, in
 #define KMASK 0x3FFu
 #define SCALE 0x3FC00u
 #define GATE 0x40000u
-// Power: 64 gives as much as the chip's own Wi-Fi frames at their highest setting, by its data sheet about 20 dBm = 100 mW; lower values give no more. 8 dB less for each 32 more:
-// 96 about 12 dBm, 191 about -12 dBm. Compared with an RTL8822BU as receiver, not measured with a power meter. Not a command.
-static const uint8_t APWR = 64, APWR_READS = 0xff;        // and what the register reads then
+// Power, set on the web page. apwr is what the ROM call takes: 0.25 dB less for each step above about 100, flatter below; 64 and less give the most, about 22 dBm = 160 mW.
+// Calibrated on one D1 mini against its own Wi-Fi frames (12 Mbit/s at 10.5 to 16.5 dBm), density at the same frequency, with an RTL8812BU as receiver: 10.5, 13.7, 18.1, 20.2 and 22.1 dBm.
+// Single comparisons spread by 2 dB, and the Wi-Fi level itself is only the chip's own setting: no power meter. What leaks of the carrier stays the same at every power, 26 dB below 100 mW.
+struct tlm_power_t { uint8_t mw, apwr; };
+static const tlm_power_t tlm_powers[] = {{10, 128}, {25, 111}, {50, 99}, {100, 78}, {160, 64}};      // the last: all that the chip gives
+enum { TLM_POWERS = 5, TLM_POWER_USUAL = 3 };
+static uint8_t tlm_power = TLM_POWER_USUAL, apwr = 78, apwr_reads = 0xf1;      // and what the register reads then
+static bool tlm_power_set(int mw) { for (int i = 0; i < TLM_POWERS; i++) if (tlm_powers[i].mw == mw) { tlm_power = (uint8_t)i; apwr = tlm_powers[i].apwr; apwr_reads = (uint8_t)(319 - apwr); return true; } return false; }
+static void tx_scale_back() { ((uint8_t (*)(uint8_t))0x4000678Cu)(0); }        // as after the power-on: the register counts for Wi-Fi frames too
 static int upd;                                   // steps per symbol, 1280/13 cycles each; twice as many are not cleaner
 static const int PATH_CYC = 32 * 160;             // the path is switched on this long before the first chirp
 #define WM(a, v) do { WR(a, v); __asm__ volatile("memw" ::: "memory"); } while (0)
@@ -57,9 +63,9 @@ static void path_off() {
     WM(TONE1, sv.t1); WM(TONE2, sv.t2); WM(TONE3, sv.t3); WM(RX_CTRL, sv.rx); WM(PBUS_CMD, sv.pbc & ~2u);
 }
 static int IRAM_ATTR ana_rd(int reg) { return ((int (*)(int, int, int))0x40007268u)(98, 1, reg) & 0xff; }       // synthesizer registers
-static int IRAM_ATTR scale_rd() { return ((int (*)(int, int, int))0x40007268u)(0x77, 0, 9) & 0xff; }         // where the ROM call puts APWR
+static int IRAM_ATTR scale_rd() { return ((int (*)(int, int, int))0x40007268u)(0x77, 0, 9) & 0xff; }         // where the ROM call puts apwr
 static bool IRAM_ATTR scale_set() {               // written and read back before every reply
-    const uint32_t c = cyc(); T.scale_moved += scale_rd() != APWR_READS; ((uint8_t (*)(uint8_t))0x4000678Cu)(APWR); const bool ok = scale_rd() == APWR_READS;
+    const uint32_t c = cyc(); T.scale_moved += scale_rd() != apwr_reads; ((uint8_t (*)(uint8_t))0x4000678Cu)(apwr); const bool ok = scale_rd() == apwr_reads;
     const uint32_t d = cyc() - c; if (d > T.scale_max) T.scale_max = d; return ok;
 }
 static bool IRAM_ATTR pll_ok() { return (ana_rd(7) & 0xD8) == 0xC0; }

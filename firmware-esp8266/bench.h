@@ -3,7 +3,7 @@
 // TXTEST channel kind apwr ask centre offset dc0 dc1 steps seconds
 //   kind: 0 reply packets, 1 one steady tone, 2 transmit path on without a tone. ask: 0.24 dB per step down. centre: tone generator codes of 78.125 kHz.
 //   offset: added to the synthesizer, 1/1024 MHz. dc0, dc1: added to the library's balance. steps: per symbol, 128 or 256.
-// WIFITEST channel seconds power(0.25 dBm)
+// WIFITEST channel seconds power(0.25 dBm) pause(ms) rate (10: 12 Mbit/s OFDM, 0 to 3: 802.11b)
 #pragma once
 #include <algorithm>
 extern "C" { int wifi_send_pkt_freedom(uint8_t *buf, int len, bool sys_seq); void system_phy_set_max_tpw(uint8_t max_tpw); }
@@ -40,12 +40,15 @@ static void bench_tx(int ch, int kind, int apwr, int ask, int kc, int off, int d
     }
     Serial.printf("OK TXTEST packets=%u bad=%u timer=%u late<=%d cycles, scale register %02x -> %02x, dc library %d,%d used %d,%d\n", n, bad, fired, T.late, before, sc, lib[0], lib[1], dc[0], dc[1]); T.late = 0;
 }
-static void bench_wifi(int wch, int secs, int tpw) {
-    wifi_set_channel(wch); delay(20); system_phy_set_max_tpw(tpw); wifi_set_user_fixed_rate(FIXED_RATE_MASK_ALL, 0x0a);
-    uint8_t *const f = (uint8_t *)buf; memset(f, 0xA5, 1200); static const uint8_t head[24] = {0x08, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 1, 0, 0}; memcpy(f, head, 24);
+static void bench_wifi(int wch, int secs, int tpw, int pause, int rate) {
+    tx_scale_back();
+    wifi_set_channel(wch); delay(20); system_phy_set_max_tpw(tpw); wifi_set_user_fixed_rate(FIXED_RATE_MASK_ALL, (uint8)rate);
+    free(buf); buf = nullptr; uint8_t *const f = (uint8_t *)malloc(1200); if (!f) return;      // the Wi-Fi library needs memory for the frames, and buf takes nearly all
+    memset(f, 0xA5, 1200); static const uint8_t head[24] = {0x08, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 1, 0, 0}; memcpy(f, head, 24);
     unsigned n = 0, bad = 0; const uint32_t end = millis() + secs * 1000u;
-    while ((int32_t)(millis() - end) < 0) { if (wifi_send_pkt_freedom(f, 1200, false)) bad++; else n++; delay(14); }
-    Serial.printf("OK WIFITEST frames=%u refused=%u\n", n, bad);
+    while ((int32_t)(millis() - end) < 0) { if (wifi_send_pkt_freedom(f, 1200, false)) bad++; else n++; delay(pause); if (Serial.available()) break; }
+    delay(5); free(f); buf = (uint32_t *)malloc(4 * MAXN);
+    Serial.printf("OK WIFITEST frames=%u refused=%u%s\n", n, bad, buf ? "" : ", restart the board");
 }
 // NOISE mhz lna rf vga: levels of 100 us windows on one frequency at one gain, as percentiles; NOISE alone after a scan of the Wi-Fi stations: SCAN
 static void bench_noise(int mhz, int lna, int rf, int vga) {
@@ -147,6 +150,6 @@ static bool bench_command(const char *l) {
     if (!strcmp(l, "SCAN")) { gain(-1, 0); wifi_set_channel(1); const int n = WiFi.scanNetworks(false, true); for (int i = 0; i < n; i++) Serial.printf("AP %d channel %d rssi %d\n", i, WiFi.channel(i), WiFi.RSSI(i)); WiFi.scanDelete(); Serial.printf("OK SCAN %d mode %d\n", n, (int)WiFi.getMode()); return true; }
     int a[10] = {40, 0, 64, 0, 0, 0, 0, 0, 128, 5};
     if (!strncmp(l, "TXTEST", 6)) { sscanf(l + 6, "%d %d %d %d %d %d %d %d %d %d", a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7, a + 8, a + 9); bench_tx(constrain(a[0], 2, 79), a[1], a[2] & 255, a[3] & 255, a[4], a[5], a[6], a[7], a[8] == 256 ? 256 : 128, constrain(a[9], 1, 60)); return true; }
-    int c = 6, s = 5, p = 82; if (!strncmp(l, "WIFITEST", 8)) { sscanf(l + 8, "%d %d %d", &c, &s, &p); bench_wifi(constrain(c, 1, 13), constrain(s, 1, 60), constrain(p, 0, 82)); return true; }
+    int c = 6, s = 5, p = 82, g = 14, r = 10; if (!strncmp(l, "WIFITEST", 8)) { sscanf(l + 8, "%d %d %d %d %d", &c, &s, &p, &g, &r); bench_wifi(constrain(c, 1, 13), constrain(s, 1, 60), constrain(p, 0, 82), constrain(g, 1, 100), constrain(r, 0, 15)); return true; }
     return false;
 }
