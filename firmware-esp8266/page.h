@@ -2,7 +2,11 @@
 // The page of web.h. Everything is in it: there is no internet on the receiver's own network. ../firmware-classic uses it too, with other values for these three.
 #pragma once
 #ifndef PAGE_BOARD
+#ifdef BOARD_D1MINI
+#define PAGE_BOARD "D1 mini"
+#else
 #define PAGE_BOARD "ESP-01S"
+#endif
 #define PAGE_LOCAL ", at <code>http://elrs_rx.local</code>"
 #define PAGE_SEND "d"                                    // what the browser sends as the update: a form (d) or only the file (x)
 #endif

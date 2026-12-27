@@ -9,7 +9,7 @@
 #include <ESP8266mDNS.h>
 #include <Updater.h>
 #include "page.h"
-#define WEB_NAME "ELRS RX ESP-01S"
+#define WEB_NAME "ELRS RX " PAGE_BOARD
 #define WEB_PASS "expresslrs"
 #define WEB_HOST "elrs_rx"
 enum { WEB_ASK = 0x57454221, WEB_ASK_AT = 64, WEB_LED = 2, AFTER_LEAST = 20 };      // RTC memory: 40 to 45 are again_keep()'s. The search for the link can take 16 s, so no shorter time

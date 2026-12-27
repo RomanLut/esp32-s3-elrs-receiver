@@ -551,7 +551,11 @@ static void wifi_quiet() {                               // no scan, no connecti
 #ifndef BENCH
 #include "web.h"
 void setup() {
-    Serial.setRxBufferSize(1100); Serial.begin(CRSF_BAUD); wifi_quiet(); settings_load();
+    Serial.setRxBufferSize(1100); Serial.begin(CRSF_BAUD);
+#ifdef BOARD_D1MINI
+    Serial.swap();                                       // the same UART on D8 (GPIO15, out) and D7 (GPIO13, in; the library switches its pull-up on, as for GPIO3)
+#endif
+    wifi_quiet(); settings_load();
     if (web_asked() || seed < 0) { web_begin(); return; }
     // A restart after a crash could be in flight, and a receiver with the page open has no link: then only the radio can open it.
     const uint32_t why = ESP.getResetInfoPtr()->reason; wifi_auto = why != REASON_WDT_RST && why != REASON_EXCEPTION_RST && why != REASON_SOFT_WDT_RST;

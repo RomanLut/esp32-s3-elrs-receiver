@@ -1,7 +1,7 @@
 {
 	"folders": [
 		{
-			"name": "ESP-01S firmware",
+			"name": "ESP-01S and D1 mini firmware",
 			"path": "firmware-esp8266"
 		},
 		{

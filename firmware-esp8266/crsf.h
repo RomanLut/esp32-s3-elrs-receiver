@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// CRSF output for a flight controller, 420000 baud on the TX pin (GPIO1), from the power-on when bound.
+// CRSF output for a flight controller, 420000 baud on the TX pin (GPIO1; D1 mini: D8, GPIO15), from the power-on when bound.
 // The link is followed with interrupts off, so frames go straight into the UART's 128-byte buffer: 26 bytes per control packet, 14 for the link statistics.
 // Channels go out with every control packet that counts (rcout.h) and stop when packets stop: that is the failsafe. The link statistics go on with 0 %.
-// Telemetry comes in on the RX pin (GPIO3), same speed, and goes to the radio in its telemetry slots (downlink.h, reply.h), unless telemetry is off.
+// Telemetry comes in on the RX pin (GPIO3; D1 mini: D7, GPIO13), same speed, and goes to the radio in its telemetry slots (downlink.h, reply.h), unless telemetry is off.
 #pragma once
 #include "downlink.h"
 #define CRSF_BAUD 420000

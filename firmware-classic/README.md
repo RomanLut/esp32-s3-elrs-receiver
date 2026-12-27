@@ -1,7 +1,10 @@
 # ExpressLRS receiver on a classic ESP32
 
-An ordinary ESP32 board (ESP32-WROOM-32, 4 MB of flash) as a two-way **ExpressLRS 2.4 GHz receiver, without a LoRa chip**, like the [ESP-01S receiver](../README.md): **CRSF** for a flight
+An ordinary ESP32 board (ESP32-WROOM-32, 4 MB of flash) as a two-way **ExpressLRS 2.4 GHz receiver, without a LoRa chip**: **CRSF** for a flight
 controller, **telemetry** back to the radio, settings and firmware updates on a web page.
+
+**[The main page](../README.md) tells how to build and use it**, together with the ESP-01S and the D1 mini: [schematics](../README.md#schematics), [flashing](../README.md#flashing-the-first-time), [binding](../README.md#binding),
+[flight controller](../README.md#flight-controller-settings), [web page](../README.md#web-page), [updating](../README.md#updating). This page has only what is special about the ESP32.
 
 > **Experimental, and newer than the ESP-01S receiver. Do not fly with it.**
 > - Tested with one board and one ELRS 4.1 transmitter, on the same desk. **Not tested: range, a real flight controller, failsafe, long runs, a flight.** See [What was tested](#what-was-tested).
@@ -25,65 +28,22 @@ ELRS 4.x, 2.4 GHz, all LoRa packet rates. The receiver finds the rate by itself,
 
 Measured for 20 seconds at each rate, 0.3 m from a transmitter of 100 mW. The times without channels are from one change each and vary by several seconds.
 
-Hybrid and Wide switches, 8, 12 and 16 channels in the Full modes, Model Match and the other telemetry ratios are meant to work as on the ESP-01S. Not supported: the F and D rates (FLRC), Gemini, ELRS 3.x.
+Hybrid and Wide switches, 8, 12 and 16 channels in the Full modes, Model Match and the other telemetry ratios are meant to work as on the ESP-01S.
 
 At 500 Hz there is time for a packet and a reply in the next slot only while packets arrive clearly. With a weak signal each reply costs the packet before it, and at a telemetry ratio of 1:2 the receiver
 answers only every second time. Use 1:4 or higher at 500 Hz.
 
-**Only one receiver with the same binding may have telemetry on.** Two of them answer at the same moment and garble each other's telemetry.
+## Pins
 
-## Wiring
-
-| Pin | Connect to |
+| Pin | Use |
 |---|---|
-| GPIO17 | RX of a flight controller UART: CRSF, 420000 baud, not inverted |
-| GPIO16 | TX of the same UART, for telemetry |
+| GPIO17 | CRSF out, 420000 baud, not inverted |
+| GPIO16 | CRSF telemetry in |
 | GPIO1 (TX0), GPIO3 (RX0) | the same output and input a second time. Most boards connect these pins to their USB plug, so a computer can listen, if the USB chip can do 420000 baud: the **CP2102** cannot |
-| 5V, GND | supply from the flight controller, if the board has its own 3.3 V regulator. A bare module needs 3.3 V |
+| GPIO0 | BOOT button: held for a second while there is no link, it opens the web page |
+| GPIO2 | LED, if the board has one: steady with a link, slow blinking while searching, quick blinking while the web page is open |
 
-- The pins take **3.3 V only**.
-- At power-on the chip prints a short text on GPIO1 at another speed. Use GPIO17 for the flight controller.
-- On modules with PSRAM (ESP32-WROVER) GPIO16 and 17 are in use. Only the WROOM-32 has been tried.
-- Telemetry from the flight controller can come in on either port, but connect only one flight controller.
-
-The LED on GPIO2, if the board has one: steady with a link, slow blinking while searching, quick blinking while the web page is open.
-
-## Flashing
-
-With [PlatformIO](https://platformio.org/) and the board on USB:
-
-```
-cd firmware-classic
-pio run -t upload --upload-port COM3
-```
-
-- The first build downloads ESP-IDF and takes several minutes.
-- If the upload does not start, hold the BOOT button until it does.
-- On Windows use the PlatformIO terminal, PowerShell or cmd, not Git Bash: Espressif's tools refuse to install from there.
-- Do not build this and the ESP-01S firmware at the same time. PlatformIO keeps a different esptool for each in the same place, and one of the two builds then fails.
-
-## Binding and web page
-
-1. Without a binding the receiver opens its own Wi-Fi network at once: **ELRS RX ESP32**, password **expresslrs**.
-2. Open **http://10.0.0.1**, type your binding phrase and press **Save**.
-3. Press **Restart as receiver**.
-
-The page opens again
-
-- when no transmitter was found for 60 seconds after power-on. The time can be changed, or left empty;
-- when the radio asks for it: ExpressLRS Lua script, **WiFi Connectivity**, **Enable Rx WiFi**. Not while armed;
-- when the **BOOT button is held for a second** while there is no link.
-
-Once the receiver has had a link, the page does not open by itself until the next power-on. After a crash it does not open by itself either. **While the page is open there is no link and no CRSF output.**
-The settings are the same as on the ESP-01S: see [Web page](../README.md#web-page).
-
-**Updating:** choose `firmware-classic/build/pio/build/esp32/firmware.bin` on the page. The new firmware goes into the unused half of the flash and is started only if all of it arrived undamaged; otherwise
-the old one stays.
-
-## Flight controller
-
-Serial receiver, protocol CRSF, not inverted, telemetry on. **When packets stop, the channel frames stop too** and the link quality goes to 0 %: the flight controller has to start its failsafe. Set it up
-there and test it without propellers. `python3 tools/crsf.py PORT` shows the channels on a computer. For boards with a CP2102 there is the bench build: `python3 tools/crsf.py PORT 60 --bench`.
+Telemetry from the flight controller can come in on either port, but connect only one flight controller. After a crash the web page does not open by itself.
 
 ## What was tested
 
@@ -107,6 +67,7 @@ The signal strength in dBm is worked out from the noise of the antenna and may b
 
 - `pio run -e esp32_bench -t upload` builds the same receiver with text commands at 921600 baud on the USB port and CRSF on GPIO16 and 17 only. The commands are in [bench.h](main/targets/esp32/crsf/bench.h).
   `RUN 10` reports a link of 10 seconds, `LOG` its last events, `SPEED` the CPU cycles of the decoder's inner parts.
+- `python3 tools/crsf.py PORT 60 --bench` shows the channels with the bench build, also over a CP2102.
 - `sh tests/run.sh` runs the PC tests. `python3 tests/classic_web_board.py PORT firmware.bin` tests the web page and an update on a board with the bench build. It overwrites the settings.
 - [link.h](main/targets/esp32/crsf/link.h) is the receiver without any hardware, [receiver.h](main/targets/esp32/crsf/receiver.h) the chip's side of it, [web.h](main/targets/esp32/crsf/web.h) the web page,
   [stream.h](main/targets/esp32/stream.h) the recording, [long_lora.h](main/elrs/long_lora.h) the decoder and [long_fft.h](main/elrs/long_fft.h) its Fourier transform. CRSF, telemetry and the page itself come from [firmware-esp8266](../firmware-esp8266).
