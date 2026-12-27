@@ -45,10 +45,10 @@ static void bench_gains(void) {                   // noise and the strongest sig
     }
     gain_code = GAIN_HIGH; apply_gain(); reply("END\n");
 }
-static void bench_dump(int count) {               // DUMP n: the recordings after a preamble was seen on the waiting channel, and those that showed it
-    static int16_t first[1400]; hw_tune(HOME); hw_sleep(hw_now() + 1000);
+static void bench_dump(int count) {               // DUMP n: the recordings after a preamble was seen on the waiting channel, and those that showed it. DUMP -n: any recordings
+    static int16_t first[1400]; const bool any = count < 0; count = abs(count); hw_tune(HOME); hw_sleep(hw_now() + 1000);
     for (int k = 0; k < count;) {
-        J.kind = JOB_PROBE; hw_record(0, 700); hw_wait(); esp_task_wdt_reset(); if (J.sf != 7) continue;
+        J.kind = JOB_PROBE; hw_record(0, 700); hw_wait(); esp_task_wdt_reset(); if (J.sf != 7 && !any) continue;
         const int64_t t0 = J.t0; memcpy(first, link_q, sizeof first); J.kind = JOB_SEEK; J.row = 1; hw_record(0, 9600); hw_wait();
         reply("DUMP %d %d %d %d\n", (int)(J.t0 - t0), J.ok, (int)J.near ? (int)(J.near - J.t0) : 0, gain_code); uart_write_bytes(UART_NUM_0, first, sizeof first); uart_write_bytes(UART_NUM_0, link_q, 9600 * 4); k++;
     }
@@ -58,6 +58,16 @@ static void bench_dump(int count) {               // DUMP n: the recordings afte
         part[0] += b - a; part[1] += J.t0 - b; part[2] += c - J.t0; part[3] += J.done - c; part[4] += d - J.done; esp_task_wdt_reset();
     }
     reply("prepare %d, record call to first sample %d, to the end of core 0's filter %d, search %d, back %d\nEND\n", (int)(part[0] / N), (int)(part[1] / N), (int)(part[2] / N), (int)(part[3] / N), (int)(part[4] / N));
+}
+// NOISE gain: the quietest tenth of 0.1 ms blocks on every channel, dB, 0.15 s each. A line for ten channels
+static void bench_noise(int g) {
+    static float v[1200]; gain_code = (unsigned)g; apply_gain();
+    for (int ch = 0; ch < 80; ch++) {
+        hw_tune(ch); hw_sleep(hw_now() + 1000); int n = 0; const int64_t end = hw_now() + 150000;
+        while (hw_now() < end) { J.kind = JOB_PROBE; hw_record(0, 4000); hw_wait(); esp_task_wdt_reset(); for (int k = 0; k < 24 && n < 1200; k++) { float s = 0; for (int i = 163 * k; i < 163 * k + 163; i++) s += (float)stream_q[2 * i] * stream_q[2 * i] + (float)stream_q[2 * i + 1] * stream_q[2 * i + 1]; v[n++] = s / 163; } }
+        qsort(v, (size_t)n, sizeof *v, bench_float); if (ch % 10 == 0) reply("N %d:", ch); reply(" %d", (int)lrintf(10 * log10f(v[n / 10] + 1))); if (ch % 10 == 9) reply("\n");
+    }
+    gain_code = GAIN_HIGH; apply_gain(); reply("END\n");
 }
 // CPU cycles of the transform, the best of 50: that of esp-dsp, the C version, the one in use; then of a whole symbol. Differences between the results in 1/1000 of the average value
 #include "dsps_fft2r.h"
@@ -120,7 +130,7 @@ static void bench(void) {
         else if (sscanf(l, "DUMP %d", &v) == 1) bench_dump(v);
         else if (sscanf(l, "CRSF %d", &v) == 1) {      // as RUN, but UART0 is a port for the flight controller meanwhile. Two lines of text come before and after it
             reply("OK\n"); uart_wait_tx_done(UART_NUM_0, 100); port_first = 0; memset(&T, 0, sizeof T); const int keep = rate_last; link_begin(); rate_last = keep; C.lost_us = C.now = hw_now(); bench_end = C.now + v * 1000000ll; while (!C.stop) link_run(); bench_end = 0; port_first = 1; bench_report(v);
-        } else if (!strcmp(l, "GAINS")) bench_gains(); else if (!strcmp(l, "SPEED")) bench_speed();
+        } else if (sscanf(l, "NOISE %d", &v) == 1) bench_noise(v < 14 ? 14 : v > (int)gain_max ? (int)gain_max : v); else if (!strcmp(l, "GAINS")) bench_gains(); else if (!strcmp(l, "SPEED")) bench_speed();
         else if (!strncmp(l, "TXTEST ", 7)) { int c = 29, b = 80, s = 5; sscanf(l + 7, "%d %d %d", &c, &b, &s); bench_tx(c < 2 ? 2 : c > 79 ? 79 : c, b < -40 ? -40 : b > 127 ? 127 : b, s); }
         else if (!strncmp(l, "TXSTEP ", 7)) bench_step(l + 7);
         else if (!strncmp(l, "WIFITEST ", 9)) { int c = 5, b = 52, s = 5, r = 10; sscanf(l + 9, "%d %d %d %d", &c, &b, &s, &r); bench_w.ch = c; bench_w.power = b; bench_w.seconds = s; bench_w.rate = r; bench_w.mark = 0x57494649; vTaskDelay(20); esp_restart(); }

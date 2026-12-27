@@ -12,20 +12,20 @@ Two-way **ExpressLRS 2.4 GHz receivers, without a LoRa chip**, on three cheap Wi
 | CRSF out / telemetry in | TXD / RXD | D8 / D7 | GPIO17 / GPIO16 |
 | Flashing | USB serial adapter and a button | USB plug | development board: USB plug. Bare module: adapter and a button |
 | Firmware folder | [firmware-esp8266](firmware-esp8266) | [firmware-esp8266](firmware-esp8266) | [firmware-classic](firmware-classic/README.md) |
-| Tested | with a transmitter, on the bench and on foot | firmware runs, **link not tested yet** | with a transmitter, on the bench only |
+| Tested | with a transmitter, on the bench and on foot | with a transmitter, on the bench only | with a transmitter, on the bench only |
 
 
 **This is a fork of [villimikko/esp32-s3-elrs-receiver](https://github.com/villimikko/esp32-s3-elrs-receiver)**, which made this possible: ELRS on bare ESP32-S3, ESP32, ESP32-C3 and, as a demonstration, ESP8266 chips.
 This fork turns the ESP8266 demonstration and the ESP32 receiver, from v0.3.2 of the original, into receivers for a flight controller. The original description is in [README.upstream.md](README.upstream.md).
 
 > **Experimental. Read this before you connect it to anything that flies.**
-> - Tested with three ESP-01S, one D1 mini and two ESP32, and one ELRS 4.1 transmitter. **Not tested on any of them: a real flight controller, failsafe in flight, a flight.**
+> - Tested with two or three boards of each kind and one ELRS 4.1 transmitter. **Not tested on any of them: a real flight controller, failsafe in flight, a flight.**
 > - It uses the Wi-Fi radio through undocumented registers.
 > - With telemetry on, as delivered, it **transmits**, with about 100 mW. The power can be set, from 10 mW to 160 mW (ESP8266) or 130 mW (ESP32). Harmonics and other unwanted emissions have not been measured. Following your local radio rules is up to you.
 > - A receiver with a LoRa chip is better in every way: range, tested behaviour, features.
 
 **Contents:** [Supported modes](#supported-modes) · [Schematics](#schematics) · [Antenna](#antenna) · [Flashing](#flashing-the-first-time) ·
-[Binding](#binding) · [Flight controller](#flight-controller-settings) · [Web page](#web-page) · [Updating](#updating) · [Range](#range) · [Credits](#credits-and-license)
+[Binding](#binding) · [No link](#if-there-is-no-link) · [Flight controller](#flight-controller-settings) · [Web page](#web-page) · [Updating](#updating) · [Range](#range) · [Credits](#credits-and-license)
 
 ## Supported modes
 
@@ -41,7 +41,7 @@ ELRS 4.x, 2.4 GHz. All LoRa packet rates work. The receiver finds the rate by it
 | 50 Hz | 4 + switches | 37.4 of 37.5 | 24.9 of 25 | 37.4 of 37.5 |
 | F1000, F500, D500, D250 | **does not work** | | | |
 
-The numbers were measured beside the transmitter. The D1 mini has the same chip and the same receiver code as the ESP-01S, but its link has not been measured yet. The F and D rates use FLRC instead of LoRa: that signal is wider than what these chips can sample.
+The numbers were measured beside the transmitter. The D1 mini has the same chip and receiver code as the ESP-01S and receives as well. The F and D rates use FLRC instead of LoRa: that signal is wider than what these chips can sample.
 
 | Setting in the radio | Supported |
 |---|---|
@@ -57,8 +57,8 @@ On the ESP32 the switch modes and Model Match have not been tried one by one.
 
 Except in 16ch mode, channel 15 carries the link quality and channel 16 the signal strength.
 
-**Time to connect.** ESP-01S from power-on, with the rate used last: mostly 1.1 s at 333 Hz Full, 1.4 s at 250 Hz, 2.7 s at 150 and 50 Hz; the longest were 7 s at 150 Hz and 9 s at 50 Hz. Two more ESP-01S right beside the transmitter: mostly 2 to 4 s at 150 Hz, 3 s at 100 Hz Full and 3 to 6 s at 50 Hz; the longest were 10, 9 and 25 s. After a change of the
-rate: 1 to 4 s at 250 Hz and faster, up to 10 s at 150 and 100 Hz, up to 16 s at 50 Hz. An ESP32 right beside the transmitter, from its start: mostly 1 to 2 s at 250 Hz and faster, 3.3 s at 150 Hz, 5.5 s at 100 Hz Full and 50 Hz; the longest were 4, 7, 18 and 9 s. After a change of the rate it took up to 20 s at 50 Hz. **Change the rate on the ground only.**
+**Time to connect.** From power-on, with the rate used last: usually 1 to 2 seconds at 250 Hz and faster, 2 to 6 seconds at 150 Hz and 100 Hz Full, 3 to 8 seconds at 50 Hz. Now and then it takes longer, up to 25 seconds at 50 Hz.
+After a change of the rate the channels stop for about as long, at 50 Hz up to 20 seconds. **Change the rate on the ground only.**
 
 **Failsafe.** When packets stop, the channel frames stop too and the link quality goes to 0 %. The flight controller then has to start its failsafe. Set it up there and test it without propellers.
 
@@ -135,7 +135,7 @@ The boot pins of the ESP8266 are GPIO0, 2 and 15, those of the ESP32 are IO0, 2,
 
 ## Antenna
 
-The antenna printed on the board works, but it is small and easily covered by wires, battery or carbon. For more range, replace it with a wire or dipole antenna:
+The antenna printed on the board works, but it is small and easily covered by wires, battery or carbon. **Keep everything away from it:** wires lying across it can cost 9 dB, which is about two thirds of the range. For more range, replace it with a wire or dipole antenna:
 
 1. Remove the printed antenna, but leave the two short pads next to the metal can or chip: ANT and GND.
 2. Solder the core of the antenna cable to ANT and its shield to GND. The two must not touch.
@@ -194,6 +194,16 @@ Binding uses the phrase that your transmitter was built with.
 2. Type the binding phrase and press **Save**. The page then shows the UID made from it. Keep both private.
 3. Press **Restart as receiver**. From now on it starts as a receiver every time.
 
+## If there is no link
+
+- The radio needs ELRS 4.x and one of the [LoRa packet rates](#supported-modes), not an F or D rate.
+- The binding phrase has to be exactly that of the transmitter.
+- While the web page is open (the LED blinks quickly) the receiver does not listen. Restart it with the radio switched on.
+- A link, but no channels: with Model Match the [receiver number](#web-page) has to be the same as in the radio.
+- Switch on only one receiver with the same phrase at a time. Two would answer at the same moment and disturb each other's telemetry.
+- All of this is right, but the board never finds a transmitter next to it, and its own Wi-Fi network is weak too: the crystal of the board may be off. The ESP-01S and D1 mini cope with about 25 ppm (60 kHz), the ESP32 with 70;
+  there are cheap boards with almost 200 ppm. Software cannot correct that much. Use another board, or replace the crystal (26 MHz on the ESP-01S and D1 mini).
+
 ## Flight controller settings
 
 - Set the UART to serial receiver (Serial RX), protocol **CRSF**, not inverted, no half duplex.
@@ -230,7 +240,7 @@ Once the receiver has had a link, the page never opens by itself until the next 
 | Telemetry power | 10, 25, 50, 100 or 160 mW; on the ESP32 the last one is 130 mW. 100 mW as delivered. The highest setting is all that the chip gives, and more than many countries allow. The range of the channels does not depend on it |
 | Home network | the receiver joins your network instead, at http://elrs_rx.local. If that fails for 30 seconds it opens its own |
 
-The telemetry power was compared with the board's own Wi-Fi frames, not measured with a power meter. For the five settings, give or take 2 dB: D1 mini 10.5, 13.7, 18.1, 20.2 and 22.1 dBm; two ESP-01S 9, 13 to 14, 16 to 17, 20 to 21 and 23 to 24 dBm; two ESP32-WROOM-32 10, 14, 17, 20 and 21 dBm.
+The five settings give about 9, 13, 17, 20 and 22 dBm on the ESP-01S and D1 mini, and 10, 14, 17, 20 and 21 dBm on the ESP32. Boards differ by 2 dB either way, and a poor one can be 4 to 7 dB weaker. The figures come from a comparison with the boards' own Wi-Fi frames, not from a power meter.
 
 `python3 tools/crsf.py PORT` shows the channels on a computer. With `--telemetry` it also sends made-up telemetry, as a flight controller would. Connect the adapter's RX to the TX of the receiver, its TX to the RX, and GND.
 It has to manage 420000 baud, which the CP2102 cannot. An ESP32 development board shows the channels on its own USB port. On the D1 mini that takes the test firmware: environment `d1mini_bench` in PlatformIO.
@@ -263,7 +273,6 @@ Measured with the ESP-01S. The range of the D1 mini and the ESP32 is not known.
 - The weakest usable signal at 250 Hz is about -102 dBm (±3), a few dB worse than a receiver with a LoRa chip.
 - By calculation each step from 500 to 250 to 150 to 50 Hz needs about 3 dB less signal. **On a walk out of a building at 100 mW, 150 Hz held no further than 250 Hz**, so do not count on it. Range in open terrain has not been measured.
 - A lost link comes back by itself, because the receiver keeps following the hop sequence. If the **radio** was switched off and on, the receiver has to search from the start. That needs a stronger signal and, far away, can take minutes.
-- One hour on the bench at 150 Hz, telemetry 1:4: the link was never lost, the longest gap between channel frames was 54 ms, and all 134856 telemetry replies were on time.
 
 ## Credits and license
 
