@@ -201,8 +201,6 @@ Binding uses the phrase that your transmitter was built with.
 - While the web page is open (the LED blinks quickly) the receiver does not listen. Restart it with the radio switched on.
 - A link, but no channels: with Model Match the [receiver number](#web-page) has to be the same as in the radio.
 - Switch on only one receiver with the same phrase at a time. Two would answer at the same moment and disturb each other's telemetry.
-- All of this is right, but the board never finds a transmitter next to it, and its own Wi-Fi network is weak too: the crystal of the board may be off. The ESP-01S and D1 mini cope with about 25 ppm (60 kHz), the ESP32 with 70;
-  there are cheap boards with almost 200 ppm. Software cannot correct that much. Use another board, or replace the crystal (26 MHz on the ESP-01S and D1 mini).
 
 ## Flight controller settings
 
