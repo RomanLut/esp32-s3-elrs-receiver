@@ -74,8 +74,6 @@ RX can stay open if you need no telemetry from the flight controller. The radio 
 | D1 mini | D7 (GPIO13), RX | no | any level |
 | ESP32-WROOM-32 | IO17, IO16 | no | any level |
 
-The boot pins of the ESP8266 are GPIO0, 2 and 15, those of the ESP32 are IO0, 2, 5, 12 and 15.
-
 ### ESP-01S
 
 ![ESP-01S: regulator, capacitors, serial lines and flash button](doc/esp01_connections.png)
