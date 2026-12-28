@@ -1,4 +1,4 @@
-# ExpressLRS receivers on ESP-01S, D1 mini and ESP32-WROOM-32 boards
+# ExpressLRS receivers on ESP-01S, D1 mini and ESP32-WROOM-32 boards without a LoRa chip
 
 ![ESP-01S receiver with a regulator on its back and a wire antenna](doc/esp01_receiver.jpg)
 
