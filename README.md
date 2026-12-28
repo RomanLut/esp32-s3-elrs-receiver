@@ -162,7 +162,7 @@ You need [PlatformIO](https://platformio.org/). Replace COM3 with your port.
 
 Binding uses the phrase that your transmitter was built with.
 
-1. Switch the receiver on. Without a binding it sets up its Wi-Fi network at once. Connect to it and visit the [web page](#web-page).
+1. Switch the receiver on. Without a binding it sets up its Wi-Fi access point at once. Connect to it and visit the [web page](#web-page).
 2. Type the binding phrase and press **Save**. The page then shows the UID made from it. Keep both private.
 3. Press **Restart as receiver**. From now on it starts as a receiver every time.
 
@@ -183,11 +183,11 @@ Binding uses the phrase that your transmitter was built with.
 
 ## Web page
 
-All settings and the firmware update are on a web page, much as with ExpressLRS. The receiver sets up its own Wi-Fi network: connect to it with a phone or a computer and visit the page.
+All settings and the firmware update are on a web page, much as with ExpressLRS. The receiver sets up its own Wi-Fi access point: connect to it with a phone or a computer and visit the page.
 
 <img src="doc/web_page.png" width="300" alt="Web page of the receiver: binding phrase, Wi-Fi time, receiver number, telemetry, home network, firmware update and restart">
 
-The receiver sets up the network
+The receiver sets up the Wi-Fi access point
 
 - when no transmitter was found for **60 seconds** after power-on. The time can be changed on the page;
 - when the radio asks for it: ExpressLRS Lua script, **WiFi Connectivity**, **Enable Rx WiFi**. Not while armed;
