@@ -132,7 +132,7 @@ The antenna printed on the board works, but it is small and easily covered by wi
 2. Solder the core of the antenna cable to ANT and its shield to GND. The two must not touch.
 3. Glue the cable down.
 
-I have not measured yet how much it helps with this firmware. **Do not run the receiver without any antenna while telemetry is on.**
+**Do not run the receiver without any antenna while telemetry is on.**
 
 **ESP-01S:** with the antenna end up, ANT is the left pad and GND the right one. The photo at the top of this page shows the whole receiver. Pictures of the steps are on the [ESP-NOW page](https://github.com/RomanLut/hx_espnow_rc/blob/main/doc/rx_esp01_sbus.md#building-steps).
 
