@@ -142,8 +142,6 @@ The antenna printed on the board works, but it is small and easily covered by wi
 
 ![D1 mini with a dipole antenna: the cable is soldered to the GND and ANT pads in place of the printed antenna](doc/d1mini_antenna.jpg)
 
-**ESP32-WROOM-32 module:**
-
 ![ESP32-WROOM-32 module with the printed antenna removed and an antenna cable soldered to the ANT and GND pads](doc/esp32_wroom32_antenna.jpg)
 
 ## Flashing the first time
