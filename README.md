@@ -43,7 +43,7 @@ ELRS 4.x, 2.4 GHz. All LoRa packet rates work. The receiver finds the rate by it
 
 | Setting in the radio | Supported |
 |---|---|
-| Telemetry ratio | The receiver follows the ratio that the radio sends. Tried on the air: 1:4, and 1:2 on the ESP-01S. ESP32 at 500 Hz: use 1:4 or higher |
+| Telemetry ratio | The receiver follows the ratio that the radio sends. |
 | Switch mode, 8-byte rates | Hybrid and Wide |
 | Switch mode, Full rates | 8ch, 12ch and 16ch |
 | Model Match | yes, see [Web page](#web-page) |
