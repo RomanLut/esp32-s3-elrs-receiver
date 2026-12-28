@@ -1,4 +1,4 @@
-# ExpressLRS receivers on ESP-01S, D1 mini and ESP32-WROOM-32 boards
+# ExpressLRS receivers on ESP-01S, D1 mini and ESP32-WROOM-32 boards without a LoRa chip
 
 ![ESP-01S receiver with a regulator on its back and a wire antenna](doc/esp01_receiver.jpg)
 
@@ -155,7 +155,7 @@ I have not measured yet how much it helps with this firmware. **Do not run the r
 
 ## Flashing the first time
 
-**From the browser, without installing anything: [flashing page](https://romanlut.github.io/esp32-s3-elrs-receiver/).** It needs Chrome or Edge on a computer, and tells how to connect each board. Files for other tools are in [releases](https://github.com/RomanLut/esp32-s3-elrs-receiver/releases).
+**From the browser, without installing anything: [flashing page](https://romanlut.github.io/esp32-s3-elrs-receiver/).** It needs Chrome or Edge on a computer, and tells how to connect each board. 
 
 ### From the sources
 
@@ -166,27 +166,6 @@ You need [PlatformIO](https://platformio.org/). Replace COM3 with your port.
 | ESP-01S | `cd firmware-esp8266` and `pio run -e esp01s -t upload --upload-port COM3` |
 | D1 mini | `cd firmware-esp8266` and `pio run -e d1mini -t upload --upload-port COM3` |
 | ESP32-WROOM-32 | `cd firmware-classic` and `pio run -t upload --upload-port COM3` |
-
-**D1 mini and ESP32 development board:** connect the USB plug and run the commands. If the upload to an ESP32 does not start, hold the BOOT button until it does.
-
-**ESP-01S and bare ESP32 module:** you need a USB serial adapter with 3.3 V levels, or a USB adapter made for the ESP-01.
-
-1. Connect adapter TX to RXD (RXD0), adapter RX to TXD (TXD0), and GND. Supply 3.3 V. The 3.3 V pin of many adapters is too weak; the regulator in the schematics, fed with 5 V, is a safe choice.
-2. Hold the button (GPIO0 to GND) while you switch the power on, then let go.
-3. Run the commands.
-4. Switch the power off and on again, without the button.
-
-Notes:
-
-- If the upload breaks off with an error, try again or add a lower `upload_speed` to `platformio.ini`.
-- Do not build the ESP8266 and the ESP32 firmware at the same time. PlatformIO keeps a different esptool for each in the same place, and one of the two builds then fails.
-- ESP32: the first build downloads ESP-IDF and takes several minutes. On Windows use the PlatformIO terminal, PowerShell or cmd, not Git Bash: Espressif's tools refuse to install from there.
-- ESP-01S with arduino-cli and the ESP8266 core 3.1.2, only for boards with 4 MB of flash:
-
-  ```
-  arduino-cli compile -b esp8266:esp8266:generic:xtal=160,eesz=4M,ip=lm2f,mmu=4816 firmware-esp8266
-  arduino-cli upload  -b esp8266:esp8266:generic:xtal=160,eesz=4M,ip=lm2f,mmu=4816 -p COM3 firmware-esp8266
-  ```
 
 ## Binding
 
@@ -210,9 +189,6 @@ Binding uses the phrase that your transmitter was built with.
 - Turn telemetry on, so that the flight controller sends CRSF telemetry on the same UART.
 - Set up the failsafe and test it with the radio switched off, **without propellers**.
 - On the radio, look for new sensors (Discover).
-
-The newest CRSF frame of every type goes to the radio: at 250 Hz and ratio 1:4 about 300 bytes per second, at other rates in proportion. Settings and messages from the radio's Lua script do not reach the flight controller. The signal strength is a rough
-estimate and the signal-to-noise ratio is not measured (0).
 
 ## Web page
 
@@ -241,13 +217,8 @@ Once the receiver has had a link, it never starts Wi-Fi by itself until the next
 | Start Wi-Fi after | 20 seconds or more. Empty: only the radio starts Wi-Fi. **Then a receiver that finds no link can only be reached by flashing it again**, or on the ESP32 with the BOOT button |
 | Receiver number | for Model Match, 0 to 63, the same as in the radio. With another number no channels come out |
 | Telemetry | off: the receiver never transmits as a receiver, only for this page |
-| Telemetry power | 10, 25, 50, 100 or 160 mW; on the ESP32 the last one is 130 mW. 100 mW as delivered. The highest setting is all that the chip gives, and more than many countries allow. The range of the channels does not depend on it |
+| Telemetry power | 10, 25, 50, 100 or 160 mW; on the ESP32 the last one is 130 mW. 100 mW as default. |
 | Home network | the receiver joins your network instead, at http://elrs_rx.local. If that fails for 30 seconds it sets up its own |
-
-The five settings give about 9, 13, 17, 20 and 22 dBm on the ESP-01S and D1 mini, and 10, 14, 17, 20 and 21 dBm on the ESP32. Boards differ by 2 dB either way, and a poor one can be 4 to 7 dB weaker. The figures come from a comparison with the boards' own Wi-Fi frames, not from a power meter.
-
-`python3 tools/crsf.py PORT` shows the channels on a computer. With `--telemetry` it also sends made-up telemetry, as a flight controller would. Connect the adapter's RX to the TX of the receiver, its TX to the RX, and GND.
-It has to manage 420000 baud, which the CP2102 cannot. An ESP32 development board shows the channels on its own USB port. On the D1 mini that takes the test firmware: environment `d1mini_bench` in PlatformIO.
 
 ## Updating
 
@@ -261,17 +232,6 @@ On the web page: choose the file **of your board** and press **Update**. The set
 
 The files are in [releases](https://github.com/RomanLut/esp32-s3-elrs-receiver/releases) and on the [flashing page](https://romanlut.github.io/esp32-s3-elrs-receiver/). Built from the sources, the file is `build/pio/build/BOARD/firmware.bin` in the firmware folder, with `esp01s`, `d1mini` or `esp32` for BOARD.
 The web page of the receiver shows its version at the top.
-
-- **The page cannot tell the files for ESP-01S and D1 mini apart.** With the wrong one the receiver uses other pins and does not find its settings.
-- **ESP-01S and D1 mini: keep the power on for 20 seconds after "Updated".** If the power fails before that, the board may need a new first flashing.
-- The ESP32 keeps the old firmware in the other half of its flash until the new one has arrived undamaged. An update over Wi-Fi has not been tried on it, only the same code through the serial port.
-- The D1 mini and the ESP32 development board can also be updated over USB, as for the first flashing. On the flashing page do not erase the device then, or the settings are lost.
-
-ESP-01S from a firmware without the web page, once over the serial port, without the button. Needs Python with pyserial:
-
-```
-python3 tools/update.py COM3 firmware-esp8266/build/pio/build/esp01s/firmware.bin
-```
 
 ## Range
 
