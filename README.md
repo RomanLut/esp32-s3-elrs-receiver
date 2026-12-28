@@ -41,8 +41,6 @@ ELRS 4.x, 2.4 GHz. All LoRa packet rates work. The receiver finds the rate by it
 | 50 Hz | 4 + switches | 37.4 of 37.5 | 24.9 of 25 | 37.4 of 37.5 |
 | F1000, F500, D500, D250 | **does not work** | | | |
 
-The numbers were measured beside the transmitter. The D1 mini has the same chip and receiver code as the ESP-01S and receives as well. The F and D rates use FLRC instead of LoRa: that signal is wider than what these chips can sample.
-
 | Setting in the radio | Supported |
 |---|---|
 | Telemetry ratio | The receiver follows the ratio that the radio sends. Tried on the air: 1:4, and 1:2 on the ESP-01S. ESP32 at 500 Hz: use 1:4 or higher |
