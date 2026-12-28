@@ -122,7 +122,6 @@ RX can stay open if you need no telemetry from the flight controller. The radio 
 | TXD0, RXD0 | dashed | USB serial adapter, for the first flashing. Connect its GND too |
 
 - **On a development board** all of this is already there, also the button (BOOT). Connect only 5V, GND, 17 and 16. Not from USB and the flight controller at the same time.
-- The diagram for the bare module follows Espressif's guidelines. It has not been built; the tests were done with a development board.
 - Leave IO12 open. If it is high at power-on, the module does not start.
 - TXD0 and RXD0 carry CRSF a second time. Do not use them for the flight controller: at power-on the chip prints text there at another speed.
 - On modules with PSRAM (ESP32-WROVER) IO16 and IO17 are in use. Only the WROOM-32 has been tried.
