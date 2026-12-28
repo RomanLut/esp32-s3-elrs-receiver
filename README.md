@@ -194,7 +194,7 @@ Notes:
 
 Binding uses the phrase that your transmitter was built with.
 
-1. Switch the receiver on. Without a binding it opens its [web page](#web-page) at once.
+1. Switch the receiver on. Without a binding it sets up its Wi-Fi network at once. Connect to it and visit the [web page](#web-page).
 2. Type the binding phrase and press **Save**. The page then shows the UID made from it. Keep both private.
 3. Press **Restart as receiver**. From now on it starts as a receiver every time.
 
@@ -202,7 +202,7 @@ Binding uses the phrase that your transmitter was built with.
 
 - The radio needs ELRS 4.x and one of the [LoRa packet rates](#supported-modes), not an F or D rate.
 - The binding phrase has to be exactly that of the transmitter.
-- While the web page is open (the LED blinks quickly) the receiver does not listen. Restart it with the radio switched on.
+- While its Wi-Fi network is on (the LED blinks quickly) the receiver does not listen. Restart it with the radio switched on.
 - A link, but no channels: with Model Match the [receiver number](#web-page) has to be the same as in the radio.
 - Switch on only one receiver with the same phrase at a time. Two would answer at the same moment and disturb each other's telemetry.
 
@@ -218,29 +218,33 @@ estimate and the signal-to-noise ratio is not measured (0).
 
 ## Web page
 
-All settings and the firmware update are on a web page, much as with ExpressLRS. It opens
+All settings and the firmware update are on a web page, much as with ExpressLRS. The receiver sets up its own Wi-Fi network: connect to it with a phone or a computer and visit the page.
+
+<img src="doc/web_page.png" width="300" alt="Web page of the receiver: binding phrase, Wi-Fi time, receiver number, telemetry, home network, firmware update and restart">
+
+The receiver sets up the network
 
 - when no transmitter was found for **60 seconds** after power-on. The time can be changed on the page;
 - when the radio asks for it: ExpressLRS Lua script, **WiFi Connectivity**, **Enable Rx WiFi**. Not while armed;
 - at once when the receiver is not bound;
 - ESP32 only: when the BOOT button is held for a second while there is no link.
 
-Once the receiver has had a link, the page never opens by itself until the next power-on. A link that is lost in flight is searched for as long as it takes.
+Once the receiver has had a link, it never starts Wi-Fi by itself until the next power-on. A link that is lost in flight is searched for as long as it takes.
 
-1. Join the Wi-Fi network of the receiver: **ELRS RX ESP-01S**, **ELRS RX D1 mini** or **ELRS RX ESP32**, password **expresslrs**. The LED on the board blinks quickly.
+1. Connect to the Wi-Fi network of the receiver: **ELRS RX ESP-01S**, **ELRS RX D1 mini** or **ELRS RX ESP32**, password **expresslrs**. The LED on the board blinks quickly.
 2. Open **http://10.0.0.1**. Many phones show the page by themselves.
 3. When you are done, press **Restart as receiver** or switch the power off and on.
 
-**While the page is open there is no link and no CRSF output.** Switch the radio on before the 60 seconds are over, or restart the receiver afterwards.
+**While Wi-Fi is on there is no link and no CRSF output.** Switch the radio on before the 60 seconds are over, or restart the receiver afterwards.
 
 | Setting | Does |
 |---|---|
 | Binding phrase | the phrase of your transmitter. Six numbers with commas between them are taken as the UID itself |
-| Start Wi-Fi after | 20 seconds or more. Empty: only the radio opens the page. **Then a receiver that finds no link can only be reached by flashing it again**, or on the ESP32 with the BOOT button |
+| Start Wi-Fi after | 20 seconds or more. Empty: only the radio starts Wi-Fi. **Then a receiver that finds no link can only be reached by flashing it again**, or on the ESP32 with the BOOT button |
 | Receiver number | for Model Match, 0 to 63, the same as in the radio. With another number no channels come out |
 | Telemetry | off: the receiver never transmits as a receiver, only for this page |
 | Telemetry power | 10, 25, 50, 100 or 160 mW; on the ESP32 the last one is 130 mW. 100 mW as delivered. The highest setting is all that the chip gives, and more than many countries allow. The range of the channels does not depend on it |
-| Home network | the receiver joins your network instead, at http://elrs_rx.local. If that fails for 30 seconds it opens its own |
+| Home network | the receiver joins your network instead, at http://elrs_rx.local. If that fails for 30 seconds it sets up its own |
 
 The five settings give about 9, 13, 17, 20 and 22 dBm on the ESP-01S and D1 mini, and 10, 14, 17, 20 and 21 dBm on the ESP32. Boards differ by 2 dB either way, and a poor one can be 4 to 7 dB weaker. The figures come from a comparison with the boards' own Wi-Fi frames, not from a power meter.
 

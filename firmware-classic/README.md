@@ -41,10 +41,10 @@ answers only every second time. Use 1:4 or higher at 500 Hz.
 | GPIO17 | CRSF out, 420000 baud, not inverted |
 | GPIO16 | CRSF telemetry in |
 | GPIO1 (TX0), GPIO3 (RX0) | the same output and input a second time. Most boards connect these pins to their USB plug, so a computer can listen, if the USB chip can do 420000 baud: the **CP2102** cannot |
-| GPIO0 | BOOT button: held for a second while there is no link, it opens the web page |
-| GPIO2 | LED, if the board has one: steady with a link, slow blinking while searching, quick blinking while the web page is open |
+| GPIO0 | BOOT button: held for a second while there is no link, it starts Wi-Fi for the web page |
+| GPIO2 | LED, if the board has one: steady with a link, slow blinking while searching, quick blinking while Wi-Fi is on |
 
-Telemetry from the flight controller can come in on either port, but connect only one flight controller. After a crash the web page does not open by itself.
+Telemetry from the flight controller can come in on either port, but connect only one flight controller. After a crash Wi-Fi does not start by itself.
 
 The signal strength in dBm is worked out from the noise of the antenna and may be several dB off.
 

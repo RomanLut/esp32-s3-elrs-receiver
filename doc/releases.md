@@ -46,7 +46,7 @@ Required once, in the repository on GitHub:
 ## Tests before a release
 
 - [ ] All jobs in GitHub have passed.
-- [ ] Each board, erased and flashed from the page: it opens its Wi-Fi network, and its page shows the new version.
+- [ ] Each board, erased and flashed from the page: it sets up its Wi-Fi network, and its page shows the new version.
 - [ ] Each board, bound: channels, telemetry, no channel frames when the transmitter is off, connection again when it is on.
 - [ ] Each board, flashed from the page without erasing: the binding is kept.
 - [ ] Each board, updated on its own web page with the file of the release: the binding is kept.
