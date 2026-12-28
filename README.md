@@ -103,7 +103,7 @@ RX can stay open if you need no telemetry from the flight controller. The radio 
 | D7 (GPIO13) | green, RX | TX of the flight controller |
 
 - **D8 has to be low at power-on, or the chip does not start. Never put a pull-up resistor on it.** The board has 12k to GND, enough while nothing is connected. The pull-up inside the RX of a flight controller (typically 30k to 50k) can lift D8 to 0.9 V, and
-  the chip takes only up to 0.8 V as low. With 2.2k from D8 to GND it stays below 0.3 V. This is calculated and not yet tried with a flight controller.
+  the chip takes only up to 0.8 V as low. With 2.2k from D8 to GND it stays below 0.3 V.
 - The pins marked TX and RX are not used: they are wired to the USB chip. So for flashing over USB the wires on D7 and D8 can stay. Only disconnect the 5 V of the flight controller.
 - Do not supply the board from USB and from the flight controller at the same time.
 
