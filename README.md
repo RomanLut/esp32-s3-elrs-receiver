@@ -138,7 +138,7 @@ The antenna printed on the board works, but it is small and easily covered by wi
 
 ![ESP-01S with the printed antenna removed and an antenna cable soldered to the ANT and GND pads](doc/esp01_antenna.jpg)
 
-**D1 mini:** the other way round. With the antenna end up, GND is the left pad and ANT the right one. In the sketch, blue are the pads that stay and green is the start of the printed antenna, which goes.
+**D1 mini:**
 
 ![D1 mini with a dipole antenna: the cable is soldered to the GND and ANT pads in place of the printed antenna](doc/d1mini_antenna.jpg)
 
