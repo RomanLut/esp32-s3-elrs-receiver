@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="740" height="268" viewBox="0 0 740 268" role="img" aria-labelledby="title desc">
+  <title id="title">Typical connection time after power-on</title>
+  <desc id="desc">One to two seconds at 250 Hz, 500 Hz and 333 Hz Full. Two to six seconds at 150 Hz and 100 Hz Full. Three to eight seconds at 50 Hz.</desc>
+  <rect width="740" height="268" rx="12" fill="#f1f6fb"/>
+  <text x="20" y="33" font-family="Segoe UI, Arial, sans-serif" fill="#152e4c" font-size="21" font-weight="700">Typical connection time after power-on</text>
+  <g transform="translate(0 42)" font-family="Segoe UI, Arial, sans-serif" fill="#152e4c" font-size="18">
+    <g fill="#4a627c" font-size="16" font-weight="600">
+      <text x="20" y="30">Packet rate</text>
+      <text x="651" y="30">Typical</text>
+      <g text-anchor="middle">
+        <text x="230" y="30">0 s</text><text x="328" y="30">2 s</text>
+        <text x="426" y="30">4 s</text><text x="524" y="30">6 s</text><text x="622" y="30">8 s</text>
+      </g>
+    </g>
+    <path d="M230 44v164M328 44v164M426 44v164M524 44v164M622 44v164" stroke="#cdddea"/>
+    <path d="M230 63h392M230 105h392M230 147h392M230 189h392" stroke="#d7e4f0" stroke-width="2"/>
+    <path d="M279 63h49M279 105h49M328 147h196M377 189h245" stroke="#1469be" stroke-width="10" stroke-linecap="round"/>
+    <text x="20" y="69">250 Hz and 500 Hz</text><text x="20" y="111">333 Hz Full</text>
+    <text x="20" y="153">150 Hz or 100 Hz Full</text><text x="20" y="195">50 Hz</text>
+    <g font-weight="700">
+      <text x="651" y="69">1–2 s</text><text x="651" y="111">1–2 s</text>
+      <text x="651" y="153">2–6 s</text><text x="651" y="195">3–8 s</text>
+    </g>
+  </g>
+</svg>

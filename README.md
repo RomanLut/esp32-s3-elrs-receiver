@@ -1,243 +1,193 @@
-# ExpressLRS receivers on ESP-01S, D1 mini and ESP32-WROOM-32 boards without a LoRa chip
+# ExpressLRS on ESP8266 and ESP32
 
-![ESP-01S receiver with a regulator on its back and a wire antenna](doc/esp01_receiver.jpg)
+Turn an **ESP-01S**, **D1 mini** or **ESP32-WROOM-32** into a 2.4 GHz ExpressLRS receiver. The firmware uses the board’s Wi-Fi radio to decode LoRa packets, so you don’t need a separate LoRa chip.
 
-Two-way **ExpressLRS 2.4 GHz receivers, without a LoRa chip**, on three cheap Wi-Fi boards. They receive ELRS 4.x LoRa packets with the board's own Wi-Fi radio, put out **CRSF** for a flight controller and send the flight controller's **telemetry** back to the radio.
+[![The ESP receives commands over the air, sends CRSF channels to the flight controller and relays telemetry back to the radio.](doc/receiver-link.svg)](doc/receiver-link.svg)
 
-| | ESP-01S | D1 mini | ESP32-WROOM-32 |
-|---|---|---|---|
-| Chip | ESP8266 | ESP8266 | ESP32 |
-| Flash needed | 1 MB | 4 MB | 4 MB |
-| Supply | 3.3 V, needs a regulator | 5 V, regulator on the board | development board: 5 V. Bare module: 3.3 V, needs a regulator |
-| CRSF out / telemetry in | TXD / RXD | D8 / D7 | GPIO17 / GPIO16 |
-| Flashing | USB serial adapter and a button | USB plug | development board: USB plug. Bare module: adapter and a button |
-| Firmware folder | [firmware-esp8266](firmware-esp8266) | [firmware-esp8266](firmware-esp8266) | [firmware-classic](firmware-classic/README.md) |
-| Tested | with a transmitter, on the bench and on foot | with a transmitter, on the bench only | with a transmitter, on the bench only |
+> **Experimental · Bench use only.** Tests used a few boards and one ELRS 4.1 transmitter. No board has been tested with a real flight controller or in flight. Remove the propellers before testing.
+>
+> Telemetry transmits at about **100 mW** by default. The firmware uses undocumented radio registers. Unwanted emissions haven’t been measured. Check your local radio rules.
 
-
-**This is a fork of [villimikko/esp32-s3-elrs-receiver](https://github.com/villimikko/esp32-s3-elrs-receiver)**, which made this possible: ELRS on bare ESP32-S3, ESP32, ESP32-C3 and, as a demonstration, ESP8266 chips.
-This fork turns the ESP8266 demonstration and the ESP32 receiver, from v0.3.2 of the original, into receivers for a flight controller. The original description is in [README.upstream.md](README.upstream.md).
-
-> **Experimental. Read this before you connect it to anything that flies.**
-> - Tested with two or three boards of each kind and one ELRS 4.1 transmitter. **Not tested on any of them: a real flight controller, failsafe in flight, a flight.**
-> - It uses the Wi-Fi radio through undocumented registers.
-> - With telemetry on, as delivered, it **transmits**, with about 100 mW. The power can be set, from 10 mW to 160 mW (ESP8266) or 130 mW (ESP32). Harmonics and other unwanted emissions have not been measured. Following your local radio rules is up to you.
-> - A receiver with a LoRa chip is better in every way: range, tested behaviour, features.
-
-**Contents:** [Supported modes](#supported-modes) · [Schematics](#schematics) · [Antenna](#antenna) · [Flashing](#flashing-the-first-time) ·
-[Binding](#binding) · [No link](#if-there-is-no-link) · [Flight controller](#flight-controller-settings) · [Web page](#web-page) · [Updating](#updating) · [Range](#range) · [Credits](#credits-and-license)
+[Wiring](#schematics) · [Flash](#flashing-the-first-time) · [Bind](#binding) · [Flight controller](#flight-controller-settings) · [Troubleshooting](#if-there-is-no-link) · [Wi-Fi](#web-page) · [Updates](#updating) · [Range](#range)
 
 ## Supported modes
 
-ELRS 4.x, 2.4 GHz. All LoRa packet rates work. The receiver finds the rate by itself, also when you change it while the link is up.
+Use **ELRS 4.x at 2.4 GHz** with a binding phrase. **We recommend starting at 250 Hz.** The receiver automatically follows the radio’s LoRa rate and telemetry ratio.
 
-| Packet rate in the radio | Channels | ESP-01S: received of sent, telemetry 1:4 | ESP-01S: received of sent, telemetry 1:2 | ESP32: received of sent, telemetry 1:4 |
-|---|---|---|---|---|
-| 500 Hz | 4 + switches | 368 of 375 per second | 246 of 250 | 369.9 of 375 |
-| 333 Hz Full | 8, 12 or 16 | 240 of 250 | 158 of 167 | 245 of 250 |
-| 250 Hz | 4 + switches | 186.6 of 187.5 | 124.5 of 125 | 187.4 of 187.5 |
-| 150 Hz | 4 + switches | 110.7 of 112.5 | 73.7 of 75 | 111.2 of 112.5 |
-| 100 Hz Full | 8, 12 or 16 | 73.5 of 75 | 49.9 of 50 | 74.7 of 75 |
-| 50 Hz | 4 + switches | 37.4 of 37.5 | 24.9 of 25 | 37.4 of 37.5 |
-| F1000, F500, D500, D250 | **does not work** | | | |
+| Packet rate | Channel settings |
+| --- | --- |
+| 500, 250, 150 or 50 Hz | 4 channels plus switches in Hybrid or Wide mode |
+| 333 Hz Full or 100 Hz Full | 8, 12 or 16 channels |
 
-| Setting in the radio | Supported |
-|---|---|
-| Telemetry ratio | The receiver follows the ratio that the radio sends. |
-| Switch mode, 8-byte rates | Hybrid and Wide |
-| Switch mode, Full rates | 8ch, 12ch and 16ch |
-| Model Match | yes, see [Web page](#web-page) |
-| Binding | by binding phrase only, no bind button |
-| Gemini | no |
-| ELRS 3.x | no |
-
-Except in 16ch mode, channel 15 carries the link quality and channel 16 the signal strength.
-
-**Time to connect.** From power-on, with the rate used last: usually 1 to 2 seconds at 250 Hz and faster, 2 to 6 seconds at 150 Hz and 100 Hz Full, 3 to 8 seconds at 50 Hz. Now and then it takes longer, up to 25 seconds at 50 Hz.
-After a change of the rate the channels stop for about as long, at 50 Hz up to 20 seconds. **Change the rate on the ground only.**
-
-**Failsafe.** When packets stop, the channel frames stop too and the link quality goes to 0 %. The flight controller then has to start its failsafe. Set it up there and test it without propellers.
+Outside 16-channel mode, CH15 reports link quality and CH16 reports signal strength. ELRS 3.x, Gemini, F1000, F500, D500 and D250 are unsupported.
 
 ## Schematics
 
-The same on all boards: **TX (blue) goes to the RX of a flight controller UART, RX (green) to the TX of the same UART.** CRSF, 420000 baud, not inverted, **3.3 V level only**. GND is always connected.
+Pick your board and open its diagram below. Connect **GND** on both boards and use **3.3 V logic** on one flight controller (FC) UART. The supply voltage depends on the board.
 
-RX can stay open if you need no telemetry from the flight controller. The radio still gets the link statistics, unless you switch telemetry off on the web page: then the receiver never transmits.
+| Board | Flash | Supply | TX → FC RX | RX ← FC TX |
+| --- | --- | --- | --- | --- |
+| ESP-01S | 1 MB | 3.3 V | TXD (GPIO1) | RXD (GPIO3) |
+| D1 mini | 4 MB | 5 V | D8 (GPIO15) | D7 (GPIO13) |
+| ESP32-WROOM-32 | 4 MB | 5 V on dev board, 3.3 V on bare module | IO17 | IO16 |
 
-**The D1 mini requires a pull-down resistor: 2.2k from D8 (TX) to GND.** The other boards need no resistors on TX and RX.
+**D1 mini requires a 2.2 kΩ resistor from D8 to GND.** D8 must be low at startup. Never apply 5 V to an ESP-01S or a bare ESP32 module. Disconnect FC power before using USB.
 
-| Board | Pin | Boot pin | At power-on |
-|---|---|---|---|
-| ESP-01S | TXD (GPIO1) | no | must not be held low. The RX of a flight controller that has power does not do that |
-| ESP-01S | RXD (GPIO3) | no | any level |
-| D1 mini | D8 (GPIO15), TX | **yes** | **must be low: 2.2k to GND** |
-| D1 mini | D7 (GPIO13), RX | no | any level |
-| ESP32-WROOM-32 | IO17, IO16 | no | any level |
+The green wire (FC TX) is optional. Without it, the radio still receives link statistics when telemetry is enabled.
 
-### ESP-01S
+<details>
+<summary><strong>ESP-01S</strong> · Regulator and flash button</summary>
 
-![ESP-01S: regulator, capacitors, serial lines and flash button](doc/esp01_connections.png)
+[<img src="doc/esp01_connections.png" width="650" alt="ESP-01S regulator, capacitors, UART and GPIO0 flash button">](doc/esp01_connections.png)
 
-| ESP-01S pin | In the diagram | Connect to |
-|---|---|---|
-| VCC | magenta | 3.3 V from the regulator. **Never 5 V** |
-| GND | black | GND of the flight controller |
-| TXD (GPIO1) | blue, TX | RX of the flight controller |
-| RXD (GPIO3) | green, RX | TX of the flight controller |
-| GPIO0 | orange | Button to GND, for the first flashing only |
-| GPIO2 | no wire | Nothing. It must not be pulled to GND at power-on |
-| CH_PD, RESET | R2 to R4 | ESP-01S: nothing. The older ESP-01 needs the three 10k resistors as drawn |
+- Use a regulator or a 3.3 V FC output rated for at least 300 mA.
+- Keep TXD and GPIO2 from being pulled low at startup. Leave CH_PD and RESET unconnected. The three 10 kΩ resistors are only for the older ESP-01.
+- Use a button from GPIO0 to GND for the first flash. Only the ESP-01S was tested. Older 512 KB boards won’t work.
 
-- 5 V destroys the board. It draws up to about 170 mA in short peaks. If your flight controller has a 3.3 V output for at least 300 mA, you can use that and skip the regulator.
-- The board needs 1 MB of flash. Every ESP-01S has that and so do black ESP-01 boards; blue ESP-01 boards often have only 512 KB and do not work. Only the ESP-01S has been tested.
+</details>
 
-### D1 mini
+<details>
+<summary><strong>D1 mini</strong> · D7, D8 and the pull-down resistor</summary>
 
-![D1 mini: D7 is RX, D8 is TX, supply on 5V and G](doc/d1mini_connections.png)
+[<img src="doc/d1mini_connections.png" width="680" alt="D1 mini showing D8 with a 2.2 kΩ pull-down, D7, G and 5V">](doc/d1mini_connections.png)
 
-| D1 mini pin | In the diagram | Connect to |
-|---|---|---|
-| 5V | red | 5 V from the flight controller. The board has its own 3.3 V regulator |
-| G | black | GND of the flight controller |
-| D8 (GPIO15) | blue, TX | RX of the flight controller, and 2.2k to GND |
-| D7 (GPIO13) | green, RX | TX of the flight controller |
+The FC can pull D8 high despite the onboard resistor. Fit the extra pull-down. The pins marked TX and RX belong to the USB adapter, so D7 and D8 can stay wired during USB flashing.
 
-- **D8 has to be low at power-on, or the chip does not start. Never put a pull-up resistor on it.** The board has 12k to GND, enough while nothing is connected. The pull-up inside the RX of a flight controller (typically 30k to 50k) can lift D8 to 0.9 V, and
-  the chip takes only up to 0.8 V as low. With 2.2k from D8 to GND it stays below 0.3 V.
-- The pins marked TX and RX are not used: they are wired to the USB chip. So for flashing over USB the wires on D7 and D8 can stay. Only disconnect the 5 V of the flight controller.
-- Do not supply the board from USB and from the flight controller at the same time.
+</details>
 
-### ESP32-WROOM-32
+<details>
+<summary><strong>ESP32-WROOM-32</strong> · Development board or bare module</summary>
 
-![Bare ESP32-WROOM-32 module: regulator, capacitors, resistors on EN and IO0, serial lines and flash button](doc/esp32_wroom32_connections.png)
+On a development board, connect 5V, GND, IO17 and IO16. For a **bare module**, follow this diagram.
 
-| ESP32 pin | In the diagram | Connect to |
-|---|---|---|
-| 3V3 | magenta | 3.3 V from a regulator for at least 500 mA. **Never 5 V** |
-| GND | black | GND of the flight controller |
-| IO17 | blue, TX | RX of the flight controller |
-| IO16 | green, RX | TX of the flight controller |
-| EN | magenta | 10k to 3.3 V and 1 µF to GND. Without them the module may not start |
-| IO0 | orange | 10k to 3.3 V, and a button to GND for the first flashing |
-| TXD0, RXD0 | dashed | USB serial adapter, for the first flashing. Connect its GND too |
+[<img src="doc/esp32_wroom32_connections.png" width="740" alt="Bare WROOM-32 power supply, EN and IO0 connections, flash button and serial adapter">](doc/esp32_wroom32_connections.png)
 
-- **On a development board** all of this is already there, also the button (BOOT). Connect only 5V, GND, 17 and 16. Not from USB and the flight controller at the same time.
-- On modules with PSRAM (ESP32-WROVER) IO16 and IO17 are in use. Only the WROOM-32 has been tried.
+- Use a 3.3 V regulator rated for at least 500 mA.
+- Connect EN to 3.3 V through 10 kΩ and to GND through 1 µF.
+- Connect IO0 to 3.3 V through 10 kΩ and to GND through a flash button. Use TXD0, RXD0 and GND for flashing.
+- WROVER uses IO16 and IO17 for PSRAM. See the [ESP32 notes and test limits](firmware-classic/README.md).
 
-## Antenna
+</details>
 
-The antenna printed on the board works, but it is small and easily covered by wires, battery or carbon. **Keep everything away from it:** wires lying across it can cost 9 dB, which is about two thirds of the range. For more range, replace it with a wire or dipole antenna:
+### Antenna
 
-1. Remove the printed antenna, but leave the two short pads next to the metal can or chip: ANT and GND.
-2. Solder the core of the antenna cable to ANT and its shield to GND. The two must not touch.
-3. Glue the cable down.
+Keep wires, batteries and carbon away from the printed antenna. Wires across it can cost 9 dB of signal. **Always attach an antenna before powering up with telemetry enabled.**
 
-**Do not run the receiver without any antenna while telemetry is on.**
+<details>
+<summary>Optional wire or dipole antenna · Photos for all three boards</summary>
 
-**ESP-01S:** with the antenna end up, ANT is the left pad and GND the right one. The photo at the top of this page shows the whole receiver. Pictures of the steps are on the [ESP-NOW page](https://github.com/RomanLut/hx_espnow_rc/blob/main/doc/rx_esp01_sbus.md#building-steps).
+[<img src="doc/esp01_receiver.jpg" width="440" alt="Finished ESP-01S receiver with a regulator on the back and an external antenna">](doc/esp01_receiver.jpg)
 
-![ESP-01S with the printed antenna removed and an antenna cable soldered to the ANT and GND pads](doc/esp01_antenna.jpg)
+1. Remove the printed antenna, leaving the short ANT and GND pads intact.
+2. Solder the cable core to ANT and the shield to GND. Check that they don’t touch.
+3. Glue the cable down for strain relief.
 
-**D1 mini:**
+| ESP-01S | D1 mini | ESP32-WROOM-32 |
+| --- | --- | --- |
+| [<img src="doc/esp01_antenna.jpg" width="228" alt="ESP-01S antenna pads">](doc/esp01_antenna.jpg) | [<img src="doc/d1mini_antenna.jpg" width="228" alt="D1 mini dipole connection">](doc/d1mini_antenna.jpg) | [<img src="doc/esp32_wroom32_antenna.jpg" width="228" alt="WROOM-32 antenna pads">](doc/esp32_wroom32_antenna.jpg) |
 
-![D1 mini with a dipole antenna: the cable is soldered to the GND and ANT pads in place of the printed antenna](doc/d1mini_antenna.jpg)
+With the ESP-01S antenna end facing up, ANT is on the left and GND on the right. [See the step-by-step photos](https://github.com/RomanLut/hx_espnow_rc/blob/main/doc/rx_esp01_sbus.md#building-steps).
 
-![ESP32-WROOM-32 module with the printed antenna removed and an antenna cable soldered to the ANT and GND pads](doc/esp32_wroom32_antenna.jpg)
+</details>
 
 ## Flashing the first time
 
-**From the browser, without installing anything: [flashing page](https://romanlut.github.io/esp32-s3-elrs-receiver/).** It needs Chrome or Edge on a computer, and tells how to connect each board. 
+Open the [firmware installer](https://romanlut.github.io/esp32-s3-elrs-receiver/) in desktop Chrome or Edge. Select your board and follow the connection instructions. The D1 mini and ESP32 development boards use USB. The ESP-01S and bare ESP32 need a USB serial adapter with 3.3 V logic.
 
-### From the sources
+<details>
+<summary>Build and flash with PlatformIO</summary>
 
-You need [PlatformIO](https://platformio.org/). Replace COM3 with your port.
+Run the command from the folder shown. Replace `COM3` with your serial port.
 
-| Board | Commands |
-|---|---|
-| ESP-01S | `cd firmware-esp8266` and `pio run -e esp01s -t upload --upload-port COM3` |
-| D1 mini | `cd firmware-esp8266` and `pio run -e d1mini -t upload --upload-port COM3` |
-| ESP32-WROOM-32 | `cd firmware-classic` and `pio run -t upload --upload-port COM3` |
+| Board | Folder | [PlatformIO](https://platformio.org/) command |
+| --- | --- | --- |
+| ESP-01S | [firmware-esp8266](firmware-esp8266) | `pio run -e esp01s -t upload --upload-port COM3` |
+| D1 mini | [firmware-esp8266](firmware-esp8266) | `pio run -e d1mini -t upload --upload-port COM3` |
+| ESP32 | [firmware-classic](firmware-classic) | `pio run -t upload --upload-port COM3` |
+
+</details>
 
 ## Binding
 
-Binding uses the phrase that your transmitter was built with.
-
-1. Switch the receiver on. Without a binding it sets up its Wi-Fi access point at once. Connect to it and visit the [web page](#web-page).
-2. Type the binding phrase and press **Save**. The page then shows the UID made from it. Keep both private.
-3. Press **Restart as receiver**. From now on it starts as a receiver every time.
-
-## If there is no link
-
-- The radio needs ELRS 4.x and one of the [LoRa packet rates](#supported-modes), not an F or D rate.
-- The binding phrase has to be exactly that of the transmitter.
-- While its Wi-Fi network is on (the LED blinks quickly) the receiver does not listen. Restart it with the radio switched on.
-- A link, but no channels: with Model Match the [receiver number](#web-page) has to be the same as in the radio.
-- Switch on only one receiver with the same phrase at a time. Two would answer at the same moment and disturb each other's telemetry.
+1. Power on the unbound receiver. A rapidly blinking LED means Wi-Fi setup is active. **Radio reception and CRSF output pause during setup.**
+2. Join `ELRS RX ESP-01S`, `ELRS RX D1 mini` or `ELRS RX ESP32` with password `expresslrs`. Open [10.0.0.1](http://10.0.0.1/) if the page doesn’t appear.
+3. Enter the transmitter’s exact binding phrase and select **Save**. You can also enter the UID as six comma-separated numbers. Keep both private.
+4. Switch on the radio and select **Restart as receiver** on the page.
 
 ## Flight controller settings
 
-- Set the UART to serial receiver (Serial RX), protocol **CRSF**, not inverted, no half duplex.
-- Turn telemetry on, so that the flight controller sends CRSF telemetry on the same UART.
-- Set up the failsafe and test it with the radio switched off, **without propellers**.
-- On the radio, look for new sensors (Discover).
+1. Enable **Serial RX** on the wired UART. Select **CRSF**, 420000 baud, non-inverted, full duplex.
+2. For FC telemetry, enable telemetry on the same UART and discover sensors on the radio.
+3. **With propellers removed**, check that the channels respond. Configure the FC’s failsafe, then switch off the radio to test it. Channel frames should stop, link quality should drop to 0% and the FC should enter failsafe.
+
+## If there is no link
+
+The receiver tries the last packet rate first. The chart assumes the radio is still using that rate.
+
+[![Typical startup time is 1–2 seconds at 250 Hz, 500 Hz or 333 Hz Full, 2–6 seconds at 150 Hz or 100 Hz Full, and 3–8 seconds at 50 Hz.](doc/receiver-startup.svg)](doc/receiver-startup.svg)
+
+> At 50 Hz, connecting usually takes **3–8 seconds**, but occasionally takes up to **25 seconds**.
+>
+> **Change packet rates only on the ground.** Switching rates interrupts channel output for up to 20 seconds at 50 Hz.
+
+| Symptom | What to check |
+| --- | --- |
+| LED blinks rapidly | Exit Wi-Fi setup. Restart the receiver with the radio on. |
+| No radio link | Check the [packet rate and ELRS version](#supported-modes), then verify the binding phrase. |
+| Link but no channels | Check the UART wiring and Serial RX. For Model Match, set **Receiver number** to match the radio (0–63). Leave it blank to disable. |
+| Unreliable telemetry | Power only one receiver with the same phrase at a time. Simultaneous replies interfere. |
 
 ## Web page
 
-All settings and the firmware update are on a web page, much as with ExpressLRS. The receiver sets up its own Wi-Fi access point: connect to it with a phone or a computer and visit the page.
+To reopen [Wi-Fi setup](#binding), use **WiFi Connectivity → Enable Rx WiFi** in the ExpressLRS Lua script while disarmed. Alternatively, power up without the radio and wait **60 seconds**. On ESP32 you can also hold **BOOT** for one second while disconnected.
 
-<img src="doc/web_page.png" width="300" alt="Web page of the receiver: binding phrase, Wi-Fi time, receiver number, telemetry, home network, firmware update and restart">
+After the first link, the receiver keeps searching if the signal drops. Automatic Wi-Fi startup stays disabled until the next power cycle.
 
-The receiver sets up the Wi-Fi access point
+<details>
+<summary>Receiver settings screenshot</summary>
 
-- when no transmitter was found for **60 seconds** after power-on. The time can be changed on the page;
-- when the radio asks for it: ExpressLRS Lua script, **WiFi Connectivity**, **Enable Rx WiFi**. Not while armed;
-- at once when the receiver is not bound;
-- ESP32 only: when the BOOT button is held for a second while there is no link.
+[<img src="doc/web_page.png" width="260" alt="Receiver settings, firmware update and restart controls">](doc/web_page.png)
 
-Once the receiver has had a link, it never starts Wi-Fi by itself until the next power-on. A link that is lost in flight is searched for as long as it takes.
-
-1. Connect to the Wi-Fi network of the receiver: **ELRS RX ESP-01S**, **ELRS RX D1 mini** or **ELRS RX ESP32**, password **expresslrs**. The LED on the board blinks quickly.
-2. Open **http://10.0.0.1**. Many phones show the page by themselves.
-3. When you are done, press **Restart as receiver** or switch the power off and on.
-
-**While Wi-Fi is on there is no link and no CRSF output.** Switch the radio on before the 60 seconds are over, or restart the receiver afterwards.
-
-| Setting | Does |
-|---|---|
-| Binding phrase | the phrase of your transmitter. Six numbers with commas between them are taken as the UID itself |
-| Start Wi-Fi after | 20 seconds or more. Empty: only the radio starts Wi-Fi. **Then a receiver that finds no link can only be reached by flashing it again**, or on the ESP32 with the BOOT button |
-| Receiver number | for Model Match, 0 to 63, the same as in the radio. With another number no channels come out |
-| Telemetry | off: the receiver never transmits as a receiver, only for this page |
-| Telemetry power | 10, 25, 50, 100 or 160 mW; on the ESP32 the last one is 130 mW. 100 mW as default. |
-| Home network | the receiver joins your network instead, at http://elrs_rx.local. If that fails for 30 seconds it sets up its own |
+</details>
 
 ## Updating
 
-On the web page: choose the file **of your board** and press **Update**. The settings stay. If the upload breaks off, the old firmware stays.
+Download your board’s file from [Releases](https://github.com/RomanLut/esp32-s3-elrs-receiver/releases) or the [installer](https://romanlut.github.io/esp32-s3-elrs-receiver/). On the [receiver’s web page](#web-page), select the file and press **Update**. Settings are preserved. An interrupted upload leaves the old firmware in place.
 
-| Board | File |
-|---|---|
+| Board | Wi-Fi update file |
+| --- | --- |
 | ESP-01S | `esp01s-hx-….bin` |
 | D1 mini | `d1mini-hx-….bin` |
-| ESP32-WROOM-32 | `esp32-hx-….bin`, not the one with `-full` |
-
-The files are in [releases](https://github.com/RomanLut/esp32-s3-elrs-receiver/releases) and on the [flashing page](https://romanlut.github.io/esp32-s3-elrs-receiver/). Built from the sources, the file is `build/pio/build/BOARD/firmware.bin` in the firmware folder, with `esp01s`, `d1mini` or `esp32` for BOARD.
-The web page of the receiver shows its version at the top.
+| ESP32-WROOM-32 | `esp32-hx-….bin` (avoid `-full`) |
 
 ## Range
 
-Measured with the ESP-01S. The range of the D1 mini and the ESP32 is not known.
+Only the **ESP-01S** was tested on foot. At 250 Hz, the weakest usable signal was about **−102 dBm (±3 dB)**. In a 100 mW walk test from inside a building, 150 Hz reached no farther than 250 Hz. Open-field range is unknown. The D1 mini and ESP32 have only been bench-tested.
 
-- The weakest usable signal at 250 Hz is about -102 dBm (±3), a few dB worse than a receiver with a LoRa chip.
-- By calculation each step from 500 to 250 to 150 to 50 Hz needs about 3 dB less signal. **On a walk out of a building at 100 mW, 150 Hz held no further than 250 Hz**, so do not count on it. Range in open terrain has not been measured.
-- A lost link comes back by itself, because the receiver keeps following the hop sequence. If the **radio** was switched off and on, the receiver has to search from the start. That needs a stronger signal and, far away, can take minutes.
+After signal loss, the receiver keeps following the hopping sequence. Restarting the transmitter forces a new search, which needs a stronger signal and can take minutes at a distance.
+
+<details>
+<summary>Bench results by packet rate and telemetry ratio</summary>
+
+Each cell shows received / sent packets per second. The column headings give the telemetry ratio.
+
+| Rate | ESP-01S · 1:4 | ESP-01S · 1:2 | ESP32 · 1:4 |
+| --- | ---: | ---: | ---: |
+| 500 Hz | 368 / 375 | 246 / 250 | 369.9 / 375 |
+| 333 Hz Full | 240 / 250 | 158 / 167 | 245 / 250 |
+| 250 Hz | 186.6 / 187.5 | 124.5 / 125 | 187.4 / 187.5 |
+| 150 Hz | 110.7 / 112.5 | 73.7 / 75 | 111.2 / 112.5 |
+| 100 Hz Full | 73.5 / 75 | 49.9 / 50 | 74.7 / 75 |
+| 50 Hz | 37.4 / 37.5 | 24.9 / 25 | 37.4 / 37.5 |
+
+</details>
 
 ## Credits and license
 
-- [villimikko/esp32-s3-elrs-receiver](https://github.com/villimikko/esp32-s3-elrs-receiver): the original project, including the first ESP8266 decoder and telemetry replies.
-- [ExpressLRS](https://github.com/ExpressLRS/ExpressLRS) (GPL-3.0): the protocol.
-- [ESP-AnalogRadio](https://github.com/kaboom748/ESP-AnalogRadio) (GPL-3.0) and [ESP8266_2.4GHz_SSB_TRX](https://github.com/SP8ESA/ESP8266_2.4GHz_SSB_TRX) (MIT): raw samples, tuning, gain and tone transmit on the ESP8266.
-- All other sources are listed in [README.upstream.md](README.upstream.md#credits-and-earlier-work) and [firmware-esp8266/NOTICE](firmware-esp8266/NOTICE).
+This is a fork of [villimikko/esp32-s3-elrs-receiver](https://github.com/villimikko/esp32-s3-elrs-receiver).
 
-GPL-3.0, see [LICENSE](LICENSE). Changed from the original since 25 December 2026; the changes are in [CHANGELOG.md](CHANGELOG.md) and the git history. Not affiliated with ExpressLRS or Semtech. LoRa® is a registered trademark of Semtech Corporation, and parts of LoRa are covered by its patents;
-this project can't grant rights to them.
+- [ExpressLRS](https://github.com/ExpressLRS/ExpressLRS) (GPL-3.0) provides the protocol.
+- [ESP-AnalogRadio](https://github.com/kaboom748/ESP-AnalogRadio) (GPL-3.0) and [ESP8266_2.4GHz_SSB_TRX](https://github.com/SP8ESA/ESP8266_2.4GHz_SSB_TRX) (MIT) contributed ESP8266 sampling, tuning, gain and tone transmission.
+- See the [upstream README](README.upstream.md#credits-and-earlier-work) and [NOTICE](firmware-esp8266/NOTICE) for additional credits.
+
+[GPL-3.0](LICENSE). Changes since 25 December 2026 are recorded in the [changelog](CHANGELOG.md) and Git history. This project is independent of ExpressLRS and Semtech. LoRa® is a registered trademark of Semtech Corporation. This project grants no rights to Semtech’s LoRa patents.

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="196" viewBox="0 0 900 196" role="img" aria-labelledby="title desc">
+  <title id="title">How the receiver connects the radio and flight controller</title>
+  <desc id="desc">The radio sends ExpressLRS commands to the ESP. The ESP sends CRSF channels over TX to the controller's RX. Telemetry travels back over the opposite pins and then over the air.</desc>
+  <rect width="900" height="196" rx="14" fill="#f1f6fb"/>
+  <g stroke="#d6e4ef" stroke-width="1">
+    <path d="M25 144H875"/>
+  </g>
+  <!-- Handset -->
+  <g transform="translate(101 84)" stroke="#203655" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M-39-29v-14m78 14v-14M-23-32l-7-17m53 17 7-17M0-29v-29" fill="none"/>
+    <path d="M0-46v-13" stroke-width="9"/>
+    <path d="M-52-28h29l8-6h30l8 6h29l7 58q1 10-10 10H36L26 25h-52l-10 15h-13q-11 0-10-10Z" fill="#344f71"/>
+    <g fill="#e1effa">
+      <circle cx="-31" cy="-4" r="16"/><circle cx="31" cy="-4" r="16"/>
+    </g>
+    <path d="M-31-4l-3-7M31-4l6-4" stroke-width="6"/>
+    <path d="M-15 6h30v14h-30z" fill="#69e1c7" stroke-width="2"/>
+    <path d="M-4-18h8m-8 7h8" stroke="#a2c3dd" stroke-width="3"/>
+  </g>
+  <!-- ESP module -->
+  <g transform="translate(450 77)">
+    <rect x="-37" y="-53" width="74" height="106" rx="5" fill="#203655"/>
+    <path d="M-25-24v-20h10v15h10v-15H5v15h10v-15h10v20" fill="none" stroke="#efbc5a" stroke-width="4"/>
+    <path d="M-33-16v63M33-16v63" stroke="#efbc5a" stroke-width="7" stroke-dasharray="5 6"/>
+    <rect x="-24" y="-17" width="48" height="56" rx="3" fill="#c6d9e8"/>
+    <path d="M-19-11h38" stroke="#e9f4fc" stroke-width="3"/>
+    <circle cx="15" cy="30" r="3" fill="#08745b"/>
+    <text y="17" text-anchor="middle" fill="#203655" font-family="Arial, sans-serif" font-size="17" font-weight="bold">ESP</text>
+  </g>
+  <!-- Flight controller -->
+  <g transform="translate(799 78)">
+    <rect x="-48" y="-48" width="96" height="96" rx="11" fill="#203655"/>
+    <g fill="#f1f6fb" stroke="#efbc5a" stroke-width="4">
+      <circle cx="-36" cy="-36" r="5"/><circle cx="36" cy="-36" r="5"/>
+      <circle cx="-36" cy="36" r="5"/><circle cx="36" cy="36" r="5"/>
+    </g>
+    <path d="M-42-21v43M42-21v43M-21-42h43M-21 42h43" fill="none" stroke="#efbc5a" stroke-width="7" stroke-dasharray="5 5"/>
+    <path d="M-14-23h30M-14 23h30M-23-14v30M23-14v30" fill="none" stroke="#c6d9e8" stroke-width="8" stroke-dasharray="3 4"/>
+    <rect x="-20" y="-20" width="40" height="40" rx="3" fill="#0c1e39"/>
+    <path d="M0 12v-23m-8 8 8-8 8 8" stroke="#69e1c7" stroke-width="4" fill="none"/>
+  </g>
+  <g font-family="Segoe UI, Arial, sans-serif" text-anchor="middle" font-weight="600" font-size="19">
+    <g fill="#115fba">
+      <text x="287" y="46">ELRS 2.4 GHz</text><text x="619" y="46">CRSF channels</text>
+      <path d="M179 62H380" stroke="#115fba" stroke-width="3" stroke-dasharray="7 5"/>
+      <path d="M391 62l-14-8v16zM706 62l-14-8v16z"/><path d="M532 62H695" stroke="#115fba" stroke-width="3"/>
+      <text x="511" y="68">TX</text><text x="725" y="68">RX</text>
+    </g>
+    <g fill="#08745b">
+      <text x="287" y="126">Telemetry</text><text x="619" y="126">FC telemetry</text>
+      <path d="M192 96H391" stroke="#08745b" stroke-width="3" stroke-dasharray="7 5"/>
+      <path d="M179 96l14-8v16zM532 96l14-8v16z"/><path d="M545 96H706" stroke="#08745b" stroke-width="3"/>
+      <text x="511" y="102">RX</text><text x="725" y="102">TX</text>
+    </g>
+    <g fill="#152e4c" font-size="20" font-weight="700">
+      <text x="101" y="176">Radio</text><text x="450" y="176">Receiver</text><text x="799" y="176">Flight controller</text>
+    </g>
+  </g>
+</svg>
