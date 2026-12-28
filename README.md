@@ -51,8 +51,6 @@ ELRS 4.x, 2.4 GHz. All LoRa packet rates work. The receiver finds the rate by it
 | Gemini | no |
 | ELRS 3.x | no |
 
-On the ESP32 the switch modes and Model Match have not been tried one by one.
-
 Except in 16ch mode, channel 15 carries the link quality and channel 16 the signal strength.
 
 **Time to connect.** From power-on, with the rate used last: usually 1 to 2 seconds at 250 Hz and faster, 2 to 6 seconds at 150 Hz and 100 Hz Full, 3 to 8 seconds at 50 Hz. Now and then it takes longer, up to 25 seconds at 50 Hz.
@@ -66,7 +64,7 @@ The same on all boards: **TX (blue) goes to the RX of a flight controller UART, 
 
 RX can stay open if you need no telemetry from the flight controller. The radio still gets the link statistics, unless you switch telemetry off on the web page: then the receiver never transmits.
 
-**Pull-up resistors: none on TX or RX, on any board.** The firmware switches on the chip's own pull-up on RX, and TX is an output. Some pins also decide how the chip starts at power-on (boot or strapping pins). **Of the pins used here only D8 of the D1 mini is one, and it needs a pull-down resistor:**
+**The D1 mini requires a pull-down resistor: 2.2k from D8 (TX) to GND.** The other boards need no resistors on TX and RX.
 
 | Board | Pin | Boot pin | At power-on |
 |---|---|---|---|
