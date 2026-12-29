@@ -184,7 +184,7 @@ Each cell shows received / sent packets per second. The column headings give the
 
 ## Credits and license
 
-This is a fork of [villimikko/esp32-s3-elrs-receiver](https://github.com/villimikko/esp32-s3-elrs-receiver).
+This is a fork of [villimikko/esp32-s3-elrs-receiver](https://github.com/villimikko/esp32-s3-elrs-receiver). (Author is focused on newer S3 and C3 chips, while ESP01S and ESP32-WOOM is what I currently use).
 
 - [ExpressLRS](https://github.com/ExpressLRS/ExpressLRS) (GPL-3.0) provides the protocol.
 - [ESP-AnalogRadio](https://github.com/kaboom748/ESP-AnalogRadio) (GPL-3.0) and [ESP8266_2.4GHz_SSB_TRX](https://github.com/SP8ESA/ESP8266_2.4GHz_SSB_TRX) (MIT) contributed ESP8266 sampling, tuning, gain and tone transmission.
