@@ -125,7 +125,7 @@ static void test_channels(void) {
         int bad = 0;
         for (int t = 0; t < 500; t++) {
             uint16_t us[CHANNELS] = {0}; int v[4], sw[7]; const int arm = rand() & 1; for (int k = 0; k < 4; k++) v[k] = rand() & 1023;
-            for (int k = 0; k < 7; k++) sw[k] = hybrid ? k == 6 ? rand() % 16 : rand() % 6 : rand() % 64;
+            for (int k = 0; k < 7; k++) sw[k] = hybrid ? k == 6 ? rand() % 16 : rand() % 8 : rand() % 64;
             for (int slot = 0; slot < 16; slot++) {
                 uint8_t p[8] = {0}; uint64_t x = 0; for (int k = 0; k < 4; k++) x |= (uint64_t)v[k] << (10 * k);
                 for (int k = 0; k < 5; k++) p[1 + k] = (uint8_t)(x >> (8 * k));
@@ -134,7 +134,8 @@ static void test_channels(void) {
                 p[6] |= (uint8_t)(arm << 7 | (rand() & 1) << 6); channels_unpack(p, (uint8_t)(slot + 32 * (t & 7)), hybrid, us);
             }
             for (int k = 0; k < 4; k++) bad += abs(crsf_us(us[k]) - (988 + v[k] * 1024 / 1023)) > 1;
-            for (int k = 0; k < 7; k++) bad += abs(crsf_us(us[5 + k]) - (1000 + sw[k] * 1000 / (hybrid ? k == 6 ? 15 : 5 : 63))) > 1;
+            static const int six[8] = {1000, 1275, 1425, 1575, 1725, 2000, 1500, 1500};      // as in ExpressLRS
+            for (int k = 0; k < 7; k++) bad += abs(crsf_us(us[5 + k]) - (hybrid && k < 6 ? six[sw[k]] : 1000 + sw[k] * 1000 / (hybrid ? 15 : 63))) > 1;
             bad += crsf_us(us[4]) != (arm ? 2000 : 1000);
         }
         check(!bad, hybrid ? "12 channels, Hybrid switches" : "12 channels, Wide switches");
