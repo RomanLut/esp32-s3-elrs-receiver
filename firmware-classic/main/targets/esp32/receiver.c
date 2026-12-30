@@ -239,6 +239,7 @@ static void tune_rx(unsigned mhz) {
 #include "burst_capture.h"
 /* fast retune for hop mode: ROM PLL offset only (the startup tune at 2440 already released the channel cap code;
    no recalibration, no settle delay) */
+#define ELRS_TUNE(mhz, offset) rom_set_rf_freq_offset(rtc_clk_xtal_freq_get() == 26 ? 1 : rtc_clk_xtal_freq_get() == 24 ? 2 : 0, (mhz), (offset))      // offset: 1/1024 MHz
 #define ELRS_TUNE_FAST(mhz) rom_set_rf_freq_offset(rtc_clk_xtal_freq_get() == 26 ? 1 : rtc_clk_xtal_freq_get() == 24 ? 2 : 0, (mhz), 0)
 /* receive tuning: 4 MHz (fs/4) below channel 2400.4 + ch; tune_shift (1/1024 MHz) puts a transmitter with another crystal in the middle of the filter */
 static int tune_shift;

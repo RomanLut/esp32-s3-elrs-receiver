@@ -11,9 +11,11 @@
 #endif
 #include "../../../elrs/long_lora.h"
 #include "../../../../../firmware-esp8266/downlink.h"
+#include "../../../../../firmware-esp8266/trim.h"
 // ---- what the chip has to offer ----
 static int64_t hw_now(void);                      // us
-static void hw_tune(int ch);                      // 2400.4 + ch MHz, takes effect a little later
+static int trim_now, trim_set, trim_was;          // of the synthesizer, of the last link (trim.h), and of the one before. The first two differ only during the search
+static void hw_tune(int ch);                      // 2400.4 + ch MHz with trim_now, takes effect a little later
 static bool hw_record(int64_t start, int want);   // `want` samples at 1.625 MS/s from `start` on (0: now), J.t0 is their time. Then the other core runs job(), while this returns
 static void hw_wait(void);                        // until job() is done
 static void hw_reply(int64_t launch, int ch);     // sends plan[]; the first chirp begins at `launch`
@@ -23,7 +25,7 @@ static void hw_heard(float level, float peak);    // of a good packet: for the r
 static void hw_missed(void);
 static void hw_seek(unsigned turn, int echo);     // before each look at the waiting channel: for the receive gain. echo: see echo_rssi, 0: none
 static void hw_loud(float level);                 // of the start of a packet that is about to be recorded: too loud for the receive gain?
-static void hw_keep_rate(int k);                  // stores it, if it is not the stored one
+static void hw_keep(int k, int trim);              // stores the rate and the trim, if they are not the stored ones
 static bool hw_put(const uint8_t *f, int n);      // to the flight controller. False: no room, nothing sent
 static void hw_listen(void);                      // passes what came from there to crsf_in()
 
@@ -144,11 +146,12 @@ static struct { bool on; double t, per; int n, idx, row; float cfo; int64_t sinc
 // The converter takes 16 MS/s, so a channel 16 MHz away lands on the same frequency. It is some 30 dB weaker, which does not help when the transmitter is near: such an echo gives a good packet
 // but no link. After that the search looks for something stronger, for a few seconds.
 static int echo_rssi; static int64_t echo_until;
-static int first_channel = HOME;                  // where the first packet was sent: see first_place()
+static int first_channel = HOME;                  // where the first packet was sent: see link_run()
 static int rate_last = -1, tuned = -1; static bool wifi_auto;
 static void rate_set(int k) { L.row = k; rp = &elrs_rates[k]; }
+static void trim_to(int trim) { trim_now = trim; long_trim = (float)trim_hz(trim) / 2440e6f; tuned = -1; }
 static void tune(int ch) { if (ch != tuned) { hw_tune(ch); tuned = ch; } }
-static double slot_for(int k, float cfo) { return elrs_rates[k].us * (1 - (double)(long_mirrored ? -cfo : cfo) / 2440e6); }      // slot length from the frequency offset: one crystal makes both
+static double slot_for(int k, float cfo) { return elrs_rates[k].us * (1 - ((double)(long_mirrored ? -cfo : cfo) + trim_hz(trim_now)) / 2440e6); }      // slot length from the frequency offset, with the trim: one crystal makes both
 static void link_next(void) { L.t += L.per; if (!(++L.n & (rp->hop - 1))) L.idx = (L.idx + 1) % 240; }
 static int link_channel(int ahead) { int i = L.idx; for (int k = 1; k <= ahead; k++) i += !((L.n + k) & (rp->hop - 1)); return seq[i % 240]; }       // of slot n + ahead
 static int64_t link_start(double t) { return (int64_t)(t - LEAD / 1.625); }
@@ -223,13 +226,14 @@ static bool HOT_CALL link_follow(bool back) {
             const int rssi = hw_rssi(J.level); int snr = (int)(4 * 10 * log10f(J.o.score > 1.01f ? (J.o.score - 1) / ((float)(1 << rp->sf) - J.o.score + 1) : .001f)); snr = snr > 80 ? 80 : snr < -80 ? -80 : snr;
             if (doubt) record_doubtful(&H, L.n); else record_frame(&H, p, L.n, C.now, (unsigned)seed, uid4, uid5, L.idx, rssi, snr, 0);
             if (!crsf_packet(p, L.n, L.idx, doubt)) { F.wrong++; miss = 9999; }
-            if (C.sure) { rate_last = L.row; hw_keep_rate(L.row); if (!C.wifi_ask) C.wifi_us = INT64_MAX; if (!F.sure_ms) F.sure_ms = (int)(C.now / 1000); }
+            const float sign = long_mirrored ? -1 : 1; const int trim = C.sure ? trim_new(trim_set, (int)(sign * L.cfo)) : trim_set; if (trim != trim_set) { L.cfo -= sign * (float)trim_hz(trim - trim_set); trim_set = trim; trim_to(trim); }
+            if (C.sure) { rate_last = L.row; hw_keep(L.row, trim_set); if (!C.wifi_ask) C.wifi_us = INT64_MAX; if (!F.sure_ms) F.sure_ms = (int)(C.now / 1000); }
             if ((p[0] & 3) == 1 && !doubt) wifi_wish(p);
         } else { miss++; link_clean = 0; F.missed++; hw_missed(); }
         if (++seconds >= rp->hz) { if (!C.sure && good < rp->hz / (back ? 50 : 5)) miss = 9999; seconds = good = 0; }      // drop a lock that hears too little
         if (miss <= (rate_next >= 0 ? 12 : C.sure ? 2 * rp->hz : 150)) continue;
         // an unconfirmed lock that is lost again was perhaps a wrong one: then the place from before stays
-        if (C.sure || back) { held.on = miss < 9999 && rate_next < 0; held.t = L.t; held.per = L.per; held.n = L.n; held.idx = L.idx; held.row = L.row; held.cfo = L.cfo; held.since = hw_now(); }
+        if (C.sure || back) { held.on = miss < 9999 && rate_next < 0; held.t = L.t; held.per = L.per; held.n = L.n; held.idx = L.idx; held.row = L.row; held.cfo = L.cfo; held.since = hw_now(); } else trim_to(trim_set = trim_was);      // held.cfo counts from that trim
         if (rate_next >= 0) { rate_last = rate_next; rate_next = -1; }
         C.lost_us = C.now; C.sure = false; F.lost++; tuned = -1; LINK_LOG('X', miss, 0, 0, 0); return true;
     }
@@ -244,12 +248,8 @@ static bool seek_held(void) {
     link_correct(1); held.t = L.t; return true;
 }
 // A transmitter that is near is heard on the waiting channel also while it sends on the next one, 1 MHz away. A recording cannot tell frequencies 812.5 kHz apart, so the offset of such a packet
-// is wrong by 187.5 kHz. No crystal is that far off: that tells the channel, and the packet is as good as any other.
-static void first_place(void) {
-    float c = long_mirrored ? -L.cfo : L.cfo; first_channel = HOME;
-    if (c > 105000) { first_channel++; c -= 187500; } else if (c < -105000) { first_channel--; c += 187500; }
-    L.cfo = long_mirrored ? -c : c;
-}
+// is wrong by 187.5 kHz. trim_ways() gives both explanations.
+enum { FOLD = 187500 };
 // Which slot after the one that was heard is the best to wait for: with telemetry in every second slot the next one is always empty. Up to SF6 one recording holds both.
 static int slots_ahead(int row, int dice) {
     if (elrs_rates[row].sf == 7) return H.denom == 2 ? 2 : H.denom ? 1 : 1 + (dice & 1);
@@ -258,7 +258,8 @@ static int slots_ahead(int row, int dice) {
 // One look at the waiting channel. Short recordings first, tested for the preambles of all rates; a long one follows when there is one. That finds nearly every packet that is strong
 // enough. Every eighth turn takes a long recording without that, mostly for the last rate: the search in it hears weaker packets.
 static bool seek_home(int *place) {
-    static unsigned turn, longs, luck = 1; static uint8_t other; static const uint8_t first[4] = {1, 0, 3, 4}; int row = -1; hw_seek(turn, hw_now() < echo_until ? echo_rssi : 0); hw_tune(HOME); tuned = HOME; hw_sleep(hw_now() + LINK_TUNE);
+    static unsigned turn, longs, luck = 1; static uint8_t other; static const uint8_t first[4] = {1, 0, 3, 4}; int row = -1; hw_seek(turn, hw_now() < echo_until ? echo_rssi : 0);
+    trim_to(trim_without(trim_set, turn, C.now - C.lost_us > TRIM_LATE) ? 0 : trim_set); hw_tune(HOME); tuned = HOME; hw_sleep(hw_now() + LINK_TUNE);
     if ((++turn & 7) == 0) row = rate_last >= 0 && (++longs & 3) ? rate_last : first[other++ & 3];
     else for (const int64_t end = hw_now() + 25000; row < 0;) {
         J.kind = JOB_PROBE; F.probes++; hw_record(0, 700); hw_wait(); if (!link_tick()) return false;
@@ -287,8 +288,8 @@ static bool seek_home(int *place) {
         }
     }
     if (!J.ok) return false;
-    F.first++; rate_set(J.row); L.t = (double)J.t0 + J.o.t / 1.625; L.cfo = J.o.cfo; first_place(); L.per = slot_for(L.row, L.cfo); const uint8_t *p = J.o.p; const bool sync = (p[0] & 3) == 2;
-    L.n = sync ? p[2] : J.x; L.idx = *place = sync && p[1] < 240 && seq[p[1]] == HOME ? p[1] : -1; LINK_LOG('F', hw_rssi(J.level), first_channel, L.row, L.cfo); if (!sync) L.idx = 0; else if (*place < 0) return false;
+    F.first++; rate_set(J.row); L.t = (double)J.t0 + J.o.t / 1.625; L.cfo = J.o.cfo; first_channel = HOME; L.per = slot_for(L.row, L.cfo); const uint8_t *p = J.o.p; const bool sync = (p[0] & 3) == 2;
+    L.n = sync ? p[2] : J.x; L.idx = *place = sync && p[1] < 240 && abs(seq[p[1]] - HOME) < 2 ? p[1] : -1; LINK_LOG('F', hw_rssi(J.level), first_channel, L.row, L.cfo); if (!sync) L.idx = 0; else if (*place < 0) return false;
     return true;
 }
 static void link_begin(void) {
@@ -298,10 +299,19 @@ static void link_begin(void) {
 }
 static void link_run(void) {                      // until the web page is wanted
     for (unsigned turn = 0; link_tick(); turn++) {
-        int place; const bool look = held.on && (turn & 1), hit = look ? seek_held() : seek_home(&place); if (!hit) continue;
+        int place = -1; const bool look = held.on && (turn & 1); if (look && trim_now != trim_set) trim_to(trim_set);
+        const bool hit = look ? seek_held() : seek_home(&place); if (!hit) continue;
         const int rssi = hw_rssi(J.level); if (!look && hw_now() < echo_until && rssi < echo_rssi + 7) continue;
         const uint8_t denom = H.denom; if (!look) H.denom = 0;      // which slots are ours is not known yet
-        const bool found = link_places(look ? L.idx : place); H.denom = denom; if (!found && !look && rssi > -95) { echo_rssi = rssi; echo_until = hw_now() + 4000000; }
+        // Both explanations of the frequency offset, with the synthesizer trimmed for it. The place in a SYNC packet tells the channel.
+        trim_way_t way[2] = {{0, 0}}; const float sign = long_mirrored ? -1 : 1; const double t = L.t; const int base = trim_now, n = L.n, idx = L.idx, ways = look ? 1 : trim_ways((int)(sign * L.cfo), FOLD, base, way); bool found = false;
+        for (int k = 0; k < ways && !found && !C.stop; k++) {
+            if (look) { found = link_places(L.idx); break; }
+            first_channel = HOME + way[k].channel; if (place >= 0 && seq[place] != first_channel) continue;
+            trim_to(trim_new(base, way[k].hz)); L.t = t; L.n = n; L.idx = idx; L.cfo = sign * (float)(way[k].hz - trim_hz(trim_now - base)); L.per = slot_for(L.row, L.cfo); found = link_places(place);
+        }
+        if (found) { trim_was = trim_set; trim_set = trim_now; } else if (trim_now != trim_set) trim_to(trim_set);
+        H.denom = denom; if (!found && !look && rssi > -95) { echo_rssi = rssi; echo_until = hw_now() + 4000000; }
         if (found) { echo_until = 0; link_follow(look); }
     }
 }

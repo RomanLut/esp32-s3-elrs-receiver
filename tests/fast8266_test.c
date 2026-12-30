@@ -71,17 +71,17 @@ static int rate(int hz) {
         fail += one != 0 || two > M / 5000; printf("%s fast8266: %d Hz, one wrong symbol passes the checksum in %d of %d cases, two in %d of %d\n", one || two > M / 5000 ? "FAIL   " : "ok     ", hz, one, data * 31, two, M);
     }
     for (int m = 0; m < 2; m++) for (int k = 0; k < 5; k++) {    // the search: the packet lies anywhere in the recording, and its size is not known
-        const int db[5] = {0, -2, -4, -5, -99}, want[2][5] = {{98, 97, 90, 75, 0}, {98, 97, 92, 80, 0}}; enum { TRY = 400 }; int hit[2] = {0}, wrong = 0; L_mirror = m; L_n = LOOK; bool no = false;
+        const int db[5] = {0, -2, -4, -5, -99}, want[2][5] = {{98, 97, 90, 75, 0}, {98, 97, 92, 80, 0}}; enum { TRY = 400 }; int hit[2] = {0}, wrong = 0, beside = 0; L_mirror = m; L_n = LOOK; bool no = false;
         for (int i = 0; i < TRY; i++) {
             uint8_t p[13]; L_nb = nb; packet(p); clear(); const double first = 60 + rand() % 1700; const int c16 = i % 67 - 40; if (db[k] > -50) air7(re, im, LOOK, p, first, c16, 70 * pow(10, db[k] / 20.) * sqrt(2)); air_keep(rec, re, im, LOOK, 70);
             for (int way = 0; way < 2; way++) {
                 L_nb = i & 1 ? 8 : 13; int32_t pos = 40; lora_pkt_t o; if (!lora5_find(&pos, way ? c16 + i % 3 - 1 : 0, way, true, &o, always, looks)) continue;
-                if (db[k] > -50 && L_nb == nb && !memcmp(o.p, p, nb) && fabs(o.sfd / 20. - first - 14 * 32) < 3 && abs(o.cfo16 - c16) < 4) hit[way]++; else { wrong++; if (getenv("SHOW")) printf("  wrong: size %d %d, right %d, sfd %.2f, c %d %d way %d\n", L_nb, nb, !memcmp(o.p, p, nb), o.sfd / 20. - first - 14 * 32, o.cfo16, c16, way); }
+                if (db[k] > -50 && L_nb == nb && !memcmp(o.p, p, nb) && fabs(o.sfd / 20. - first - 14 * 32) < 3) { hit[way]++; beside += abs(o.cfo16 - c16) > 5; } else { wrong++; if (getenv("SHOW")) printf("  wrong: size %d %d, right %d, sfd %.2f, c %d %d way %d\n", L_nb, nb, !memcmp(o.p, p, nb), o.sfd / 20. - first - 14 * 32, o.cfo16, c16, way); }
             }
         }
         L_nb = nb; for (int way = 0; way < 2; way++) no |= hit[way] < TRY * want[way][k] / 100;
-        no |= wrong > (db[k] < -3 ? TRY / 20 : TRY / 50); fail += no;       // only 6 bits of the checksum count here, so a wrong repair passes now and then; the receiver then finds no second packet
-        printf("%s fast8266: %d Hz, mirror %d, signal %d dB to the noise: found %d %% with an unknown frequency, %d %% with a known one, wrong %d of %d\n", no ? "FAIL   " : "ok     ", hz, m, db[k], hit[0] * 100 / TRY, hit[1] * 100 / TRY, wrong, 2 * TRY);
+        no |= wrong > (db[k] < -3 ? TRY / 20 : TRY / 50) || beside > (k < 2 ? 0 : TRY / 100); fail += no;       // only 6 bits of the checksum count here, so a wrong repair passes now and then; the receiver then finds no second packet
+        printf("%s fast8266: %d Hz, mirror %d, signal %d dB to the noise: found %d %% with an unknown frequency, %d %% with a known one, wrong %d of %d, frequency not right %d\n", no ? "FAIL   " : "ok     ", hz, m, db[k], hit[0] * 100 / TRY, hit[1] * 100 / TRY, wrong, 2 * TRY, beside);
     }
     for (int k = 0; k < 4; k++) {                               // the short recordings of the search: which preamble is it?
         const int sfs[4] = {5, 6, 7, 0}; int got[4] = {0}; enum { TRY = 2000 };

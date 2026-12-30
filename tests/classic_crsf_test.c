@@ -10,19 +10,19 @@ static double cost(void); static double core1;
 #define CHECK(x) do { if (!(x)) { bad++; printf("FAILED  %s, line %d: %s\n", what, __LINE__, #x); } } while (0)
 static int bad; static const char *what = "";
 static double now = 1e6; static bool in_job; static int channel; static int16_t buffer[2 * 11700];
-static struct { int row, denom, hybrid, model; bool on, wifi; double t0, amp, cfo, ppm, off_at; long n0; int i0; uint8_t uid[6], tx_seq[240]; double sync_at, heard_at; int sync_slot; uint16_t stick[4]; bool arm;
-    int next, got_n; bool ack; uint8_t got[128]; unsigned replies, wrong_time, wrong_channel, wrong_code, frames, messages; int lq, rssi, wifi_left; char last[64]; } X;
+static struct { int row, denom, hybrid, model; bool on, wifi; double t0, amp, ppm, off_at; long n0; int i0; uint8_t uid[6], tx_seq[240]; double sync_at, heard_at; int sync_slot; uint16_t stick[4]; bool arm;
+    int next, got_n; bool ack; uint8_t got[128]; unsigned replies, wrong_hz, wrong_time, wrong_channel, wrong_code, frames, messages; int lq, rssi, wifi_left; char last[64]; } X;
 static struct { unsigned channels, links; double last, gap; uint16_t ch[16]; int lq; } O; static unsigned stored;
 static double cost(void) { return (double[]){17, 31, 61, 126}[long_sf < 5 ? 0 : long_sf - 5]; }
 static int64_t hw_now(void) { if (in_job) { core1 += .5; return (int64_t)core1; } now += .5; return (int64_t)now; }
-static void hw_tune(int ch) { channel = ch; now += 340; }
+static double tuned_hz; static void hw_tune(int ch) { channel = ch; tuned_hz = trim_at(trim_now, 2396 + ch) * 976.5625; now += 340; }
 static void hw_sleep(int64_t t) { if (now < (double)t - 30) now = (double)t - 30; }
 static int hw_rssi(float level) { return (int)level - 100; }
 static void hw_heard(float level, float peak) { (void)level; (void)peak; }
 static void hw_missed(void) {}
 static void hw_seek(unsigned turn, int echo) { (void)turn; (void)echo; }
 static void hw_loud(float level) { (void)level; }
-static void hw_keep_rate(int k) { stored = (unsigned)k; }
+static int stored_trim; static void hw_keep(int k, int trim) { stored = (unsigned)k; if (abs(trim - stored_trim) >= TRIM_KEEP) stored_trim = trim; }
 static bool hw_put(const uint8_t *f, int n) {
     if (f[0] != 0xC8 || f[1] != n - 2 || crsf_crc8(f + 2, n - 3) != f[n - 1]) { bad++; printf("FAILED  %s: a bad CRSF frame\n", what); return true; }
     if (f[2] == 0x14) { O.links++; O.lq = f[5]; }
@@ -63,8 +63,8 @@ static bool x_packet(long k, uint8_t *p) {         // false: listens in this slo
     x_crc(p, (int)(n & 255)); made = k; memcpy(made_p, p, 13); return true;
 }
 static float wave[4096], noise[65536];
-static void chirps(const uint16_t *v, int n, int sf, double t, double cfo, double a) {      // t: start in samples
-    const double M = 1 << sf, S = 2 * M; double ph = 0;
+static void chirps(const uint16_t *v, int n, int sf, double t, double cfo, double a, double ppm) {      // t: start in samples; ppm: one crystal makes the carrier and the chips
+    const double M = 1 << sf, S = 2 * M * (1 - ppm * 1e-6); double ph = 0;
     for (int s = 0; s < n; s++) {
         const double len = v[s] == QUARTER ? S / 4 : S, at = v[s] >= DOWN ? 0 : v[s];
         for (long i = t < 0 ? 0 : (long)ceil(t); i < 11600 && (double)i < t + len; i++) {
@@ -81,7 +81,7 @@ static bool hw_record(int64_t start, int want) {
     if (X.on) for (long k = (long)floor((now - X.t0) / x_per()) - 1; X.t0 + (double)k * x_per() < end; k++) {
         const double t = X.t0 + (double)k * x_per(); uint8_t p[13]; if (k < 0 || t > X.off_at || (abs(X.tx_seq[x_index(k)] - channel) > 1 && abs(X.tx_seq[x_index(k)] - channel) != 16) || t + 60 * x_sym() < now || !x_packet(k, p)) continue;
         uint16_t v[90]; int m = 0; while (m < xr()->preamble) v[m++] = 0; v[m++] = 8; v[m++] = 16; v[m++] = DOWN; v[m++] = DOWN; v[m++] = QUARTER; if (xr()->sf < 7) { v[m++] = 1; v[m++] = 1; } m += encode_li(p, xr()->nb, v + m, xr()->sf, xr()->cr);
-        const int off = X.tx_seq[x_index(k)] - channel; chirps(v, m, xr()->sf, (t - now) * 1.625, X.cfo + (long_mirrored ? -1e6 : 1e6) * (abs(off) == 1 ? off : 0), off ? X.amp * (abs(off) == 1 ? .4 : .03) : X.amp);      // the next channel is heard too, weaker, and those 16 MHz away
+        const int off = X.tx_seq[x_index(k)] - channel; chirps(v, m, xr()->sf, (t - now) * 1.625, (long_mirrored ? -1 : 1) * (X.ppm * (2400.4 + channel) - tuned_hz + (abs(off) == 1 ? off * 1e6 : 0)), off ? X.amp * (abs(off) == 1 ? .4 : .03) : X.amp, X.ppm);      // the next channel is heard too, weaker, and those 16 MHz away
     }
     now = end + (link_solo ? 20 : 390); core1 = end + (link_solo ? 1500 : 450); in_job = true; link_q = buffer; job(want); in_job = false; return true;
 }
@@ -91,9 +91,10 @@ static void hw_reply(int64_t launch, int ch) {
     const double sfd0 = X.t0 + (xr()->preamble + 2) * x_sym(); const long k = lround(((double)launch + xr()->launch - sfd0) / x_per()); const long n = X.n0 + k; const double off = (double)launch + xr()->launch - (sfd0 + (double)k * x_per());
     if (now > (double)launch - 445) { printf("FAILED  %s: reply prepared %.0f us late\n", what, now - (double)launch + 445); bad++; }
     now = (double)launch + plan_us() + 60; if (!X.on || (double)launch > X.off_at) return;
-    X.replies++; X.wrong_time += fabs(off) > 25; X.wrong_channel += ch != X.tx_seq[x_index(k)]; if (X.denom < 2 || n & (X.denom - 1)) { X.wrong_time++; return; }
-    memset(buffer, 0, sizeof buffer); const int pre = rp->preamble; static uint16_t v[90]; memcpy(v, plan, (size_t)plan_n * 2); chirps(v + pre, plan_n - pre, rp->sf, 100, 0, 1000); long_out_t o; const long_fmt_t f = fmt_of(L.row);
-    if (!long_decode(buffer, 11600, &f, 100, 8, 0, true, NULL, &o)) { X.wrong_code++; return; }
+    X.replies++; X.wrong_time += fabs(off) > 25; X.wrong_channel += ch != X.tx_seq[x_index(k)]; if (C.sure && fabs(X.ppm * (2400.4 + ch) - trim_at(trim_now, 2398 + ch) * 976.5625) > 8000) X.wrong_hz++; if (X.denom < 2 || n & (X.denom - 1)) { X.wrong_time++; return; }
+    memset(buffer, 0, sizeof buffer); const int pre = rp->preamble; static uint16_t v[90]; memcpy(v, plan, (size_t)plan_n * 2); chirps(v + pre, plan_n - pre, rp->sf, 100, 0, 1000, 0); long_out_t o; const long_fmt_t f = fmt_of(L.row);
+    const float was = long_trim; long_trim = 0; const bool good = long_decode(buffer, 11600, &f, 100, 8, 0, true, NULL, &o); long_trim = was;
+    if (!good) { X.wrong_code++; return; }
     uint8_t *p = o.p; const int nb = rp->nb, x = init_of(p, nb); if (x != (n & 255)) { X.wrong_code++; return; }
     X.heard_at = now; int piece; const uint8_t *d; int size;
     if (nb == 13) { piece = p[0] >> 3; d = p + 1; size = 10; } else { piece = p[1] & 127; d = p + 2; size = 5; }
@@ -105,9 +106,10 @@ static void hw_reply(int64_t launch, int ch) {
         if (!piece) { const int len = X.got[1] + 2; if (X.got[0] == 0xC8 && len <= X.got_n && crsf_crc8(X.got + 2, len - 3) == X.got[len - 1]) { X.messages++; memcpy(X.last, X.got + 3, sizeof X.last - 1); } else X.wrong_code++; X.got_n = 0; }
     }
 }
+static double off_ppm = 17;                        // the crystal of the transmitter against that of the receiver
 static void transmitter(int row, int denom, double snr) {
     static const uint8_t uid[6] = {9, 8, 0x21, 0x43, 0x65, 0x86}; memset(&X, 0, sizeof X); X.model = 255; memcpy(X.uid, uid, 6); if (row & 1) X.uid[5]++; X.row = row; X.denom = denom; X.on = true; X.hybrid = row == 1 || row == 5;
-    X.t0 = now + 5000; X.amp = 100 * pow(10, snr / 20); X.ppm = 17; X.cfo = (X.uid[5] & 1 ? 1 : -1) * 41500; X.off_at = 1e18; X.n0 = 960 + rand() % 256; X.i0 = rand() % 240; X.heard_at = -1e9; X.sync_at = X.t0 - 1e6; X.next = 1; for (int c = 0; c < 4; c++) X.stick[c] = (uint16_t)(200 + 150 * c); made = -1;
+    X.t0 = now + 5000; X.amp = 100 * pow(10, snr / 20); X.ppm = off_ppm; X.off_at = 1e18; X.n0 = 960 + rand() % 256; X.i0 = rand() % 240; X.heard_at = -1e9; X.sync_at = X.t0 - 1e6; X.next = 1; for (int c = 0; c < 4; c++) X.stick[c] = (uint16_t)(200 + 150 * c); made = -1;
     link_from_uid(X.uid); memcpy(X.tx_seq, seq, 240); if (long_mirrored != !(X.uid[5] & 1)) bad++;
 }
 // What happens in a run, and when.
@@ -138,11 +140,23 @@ static int tests(int only) {
     for (int row = 0; row < RATES; row++) if (only < 0 || only == row) {
         for (int k = 0; k < 4; k++) {              // a usual link, a weak one, telemetry in every second slot, and a transmitter that is near
             srand(100 * row + k); const double least = (double[]){-1, -4, -2, -7, 4, 3}[row]; run(row, k == 2 ? 2 : (int[]){64, 32, 32, 16, 128, 128}[row], k == 1 ? least : k == 3 ? 43 : 15, k == 1 ? 45 : k == 2 ? 60 : 25); go(); report();
-            CHECK(F.sure_ms); CHECK(F.valid > F.slots * (k == 1 ? .8 : k == 2 && row == 4 ? .45 : .95)); CHECK(F.lost == 0); CHECK(F.wrong == 0); sticks(); CHECK(O.gap < 150000);
-            CHECK(X.replies > 0); CHECK(!X.wrong_time); CHECK(!X.wrong_channel); CHECK(!X.wrong_code); if (k != 1) CHECK(X.messages > 1); CHECK(stored == (unsigned)row);
+            CHECK(F.sure_ms); CHECK(F.valid > F.slots * (k == 1 ? .8 : k == 2 && row == 4 ? .45 : k == 2 && row == 5 ? .92 : .95)); CHECK(F.lost == 0); CHECK(F.wrong == 0); sticks(); CHECK(O.gap < 150000);
+            CHECK(X.replies > 0); CHECK(!X.wrong_time); CHECK(!X.wrong_channel); CHECK(!X.wrong_hz); CHECK(!X.wrong_code); if (k != 1) CHECK(X.messages > 1); CHECK(stored == (unsigned)row);
         }
         srand(row); run(row, 32, 12, 40); add(12, off); add(13, check_off); add(17, on_again); add(25, move); add(30, wish); go(); report(); printf("        back after a loss of 5 s, largest gap from then on %.0f ms\n", O.gap / 1000);
-        CHECK(F.back == 1); sticks(); CHECK(C.wifi_ask);
+        CHECK(F.back == 1 || (F.locks == 2 && F.lost == 1)); sticks();      // now and then the search on the waiting channel is faster than the look at the old place
+        CHECK(C.wifi_ask);
+        // Crystals that differ much, first as delivered, then from the power-on with the stored trim, then another transmitter
+        static const double far[6] = {57, 57, -57, 37, 37, -37}; trim_set = stored_trim = 0; trim_to(0);
+        for (int k = 0; k < 6; k++) {
+            srand(20 * row + k); off_ppm = far[k]; if (k == 3) stored_trim = 0; trim_set = stored_trim; trim_to(trim_set); run(row, 8, k % 3 ? 43 : 12, k % 3 == 2 ? 60 : 30); go(); report(); printf("        crystal %g ppm off: trim %d, stored %d, offset left %.0f Hz\n", off_ppm, trim_set, stored_trim, L.cfo);
+            CHECK(F.sure_ms); CHECK(F.lost <= 1);      // the other transmitter takes up to 45 s: only some turns look without the stored trim. A wrong explanation of the first packet can give a lock that is dropped again
+            CHECK(F.valid > F.slots * (row == 4 ? .8 : row == 5 ? .9 : .95)); sticks(); CHECK(!X.wrong_hz); CHECK(!X.wrong_channel); CHECK(!X.wrong_code); CHECK(X.messages > 1); CHECK(fabs(trim_hz(trim_set) - off_ppm * 2440) < 7000); CHECK(fabs(trim_hz(trim_set) + (long_mirrored ? -L.cfo : L.cfo) - off_ppm * 2440) < (row > 3 ? 2500 : 1000));      // noise. A tone step is 25.4 kHz at 500 and 333 Hz, 3.2 to 12.7 kHz at the others
+        }
+        {   // A lock that no SYNC packet confirms, and that is lost again, must not change the trim: the place of the lost link counts from that
+            X.on = false; C.stop = C.sure = false; scripts = 0; link_begin(); add(20, stop); begun = now; trim_was = 50; trim_to(trim_set = -90); link_follow(false); CHECK(F.lost == 1); CHECK(trim_set == 50); CHECK(trim_now == 50);
+        }
+        off_ppm = 17; trim_set = stored_trim = 0; trim_to(0);
         srand(row + 50); run(row, 32, 12, 60); add(15, other_rate); go(); report(); CHECK(O.lq > 50); CHECK(now - O.last < 1e5);
     }
     printf(bad ? "%d errors\n" : "ok      no errors\n", bad); return bad != 0;

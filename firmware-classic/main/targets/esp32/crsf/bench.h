@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bench build (platformio.ini, env esp32_bench): text commands on UART0. BIND phrase | BIND - | RUN seconds | CRSF seconds (with CRSF on UART0 too) | MODEL n (-1 off) | TLM 0/1 | POWER mW | GAIN code (-1: by itself) | GAINS (levels at several gains) |
+// Bench build (platformio.ini, env esp32_bench): text commands on UART0. BIND phrase | BIND - | RUN seconds | CRSF seconds (with CRSF on UART0 too) | MODEL n (-1 off) | TLM 0/1 | POWER mW | TRIM (what is in use) | TRIM n (for the next search; nothing is stored from then on) | GAIN code (-1: by itself) | GAINS (levels at several gains) |
 // LOG (events of the last run) | SPEED (of the decoder's inner parts) | TXTEST, TXSTEP and WIFITEST (below, for the calibration of the power) | WIFI (the web page) | ? Measurements only; the receiver itself is the same.
 #pragma once
 #include "esp_ipc.h"
@@ -122,6 +122,7 @@ static void bench(void) {
             bench_logged = 0; memset(&T, 0, sizeof T); memset(&sr_count, 0, sizeof sr_count); tune_most = gain_changes = 0; const int keep = rate_last; link_begin(); rate_last = keep; const int64_t t = C.lost_us = C.now = hw_now(); bench_end = t + v * 1000000ll; while (!C.stop) link_run(); bench_end = 0;
             F.lock_ms -= F.lock_ms ? (int)(t / 1000) : 0; if (F.spare_min == 1 << 30) F.spare_min = 0; F.sure_ms -= F.sure_ms ? (int)(t / 1000) : 0; bench_report(v);
         } else if (sscanf(l, "MODEL %d", &v) == 1) { elrs_model = v < 0 ? 255 : (uint8_t)v; reply(settings_store() ? "OK\n" : "ERR flash\n"); }
+        else if (!strncmp(l, "TRIM", 4)) { if (sscanf(l + 4, "%d", &v) == 1 && abs(v) <= TRIM_MAX) { trim_to(trim_set = v); keep_off = true; } reply("OK trim %d, stored %d\n", trim_set, S.trim); }
         else if (sscanf(l, "TLM %d", &v) == 1) { tlm_on = v; reply(settings_store() ? "OK\n" : "ERR flash\n"); }
         else if (sscanf(l, "POWER %d", &v) == 1) reply(!tlm_power_set(v) ? "ERR 10, 25, 50, 100 or 130\n" : settings_store() ? "OK\n" : "ERR flash\n");
         else if (sscanf(l, "GAIN %d", &v) == 1) { gain_fixed = false; if (v >= 0) { gain_code = (unsigned)v; apply_gain(); gain_fixed = true; } else gain_set(GAIN_HIGH); reply("OK gain %u\n", gain_code); }

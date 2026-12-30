@@ -33,7 +33,7 @@ static bool exact(const lora_pkt_t *o) { return o->init == 0x1200; }      // as 
 int main(void) {
     enum { TRIES = 300 }; int bad = 0; static uint16_t part[5 * 64]; L_part = part; L_buf = rec; L_n = N;
     for (int m = 0; m < 2; m++) for (int lvl = 0; lvl < 6; lvl++) {
-        static const double amp[6] = {40, 10, 7, 5.9, 5, 0}; int found[4] = {0}, wrong[4] = {0}; L_mirror = m;                        // noise 7 as measured at the highest gain
+        static const double amp[6] = {40, 10, 7, 5.9, 5, 0}; int found[4] = {0}, wrong[4] = {0}, beside[2] = {0}; L_mirror = m;                        // noise 7 as measured at the highest gain
         for (int i = 0; i < TRIES; i++) {
             uint8_t p[2][8]; for (int j = 0; j < 2; j++) { for (int k = 0; k < 8; k++) p[j][k] = (uint8_t)rand(); p[j][0] &= 3; const unsigned c = elrs_crc14(p[j], 7, 0x1200 + j); p[j][0] |= (c >> 8) << 2; p[j][7] = (uint8_t)c; }
             const double off = 20 + rand() % 16 - 8, first = 30 + rand() % 60 + rand() / (double)RAND_MAX; air(p, first, off, amp[lvl], 7);        // the whole first packet is in the recording
@@ -43,12 +43,12 @@ int main(void) {
                 if (way == 0) ok = lora_find(&pos, &o) && fits(&o); else if (way & 1) ok = lora_seek(&pos, (int)lrint(off) + i % 3 - 1, &o, way == 1 ? fits : exact); else ok = lora_track((int32_t)sfd + 9 * SYM / 4, (int)lrint(off), &o, &err, NULL) && lora_repair(&o, lora_always, fits);
                 if (ok && memcmp(o.p, p[0], 8) && memcmp(o.p, p[1], 8)) { wrong[way]++; continue; }
                 if (ok && (way & 1) && fabs(o.sfd - sfd) > 60 && fabs(o.sfd - sfd - 4e-3 * 1.25e6 * 13) > 60) { wrong[way]++; continue; }        // 3 chips
-                found[way] += ok;
+                found[way] += ok; if (ok && way < 2) beside[way] += abs(o.cfo16 - (int)lrint(off)) > 5;      // half a tone step is 8: from there on lora_track() settles a whole step beside it, and so would the trim
             }
         }
         // Number not known: only 6 bits are left to check, a few wrong ones get through, and the receiver asks for 12 more packets that fit. Number known: 14 bits.
-        const bool good = wrong[1] <= TRIES / 50 && !wrong[3] && (lvl > 2 || (found[1] >= TRIES * 9 / 10 && found[3] >= TRIES * 9 / 10)) && found[1] >= found[2] * 8 / 10 && found[3] >= found[2] * 8 / 10; bad += !good;
-        printf("%s seek8266: mirror %d, signal %+5.1f dB to the noise: first search %3d %%, search again %3d %% (wrong %d), at the old place %3d %% (wrong %d), held %3d %%\n", good ? "ok     " : "FAIL   ", m, amp[lvl] ? 20 * log10(amp[lvl] / 7 / sqrt(2)) : -99, found[0] * 100 / TRIES, found[1] * 100 / TRIES, wrong[1], found[3] * 100 / TRIES, wrong[3], found[2] * 100 / TRIES);
+        const bool good = wrong[1] <= TRIES / 50 && !wrong[3] && (lvl > 2 || (found[1] >= TRIES * 9 / 10 && found[3] >= TRIES * 9 / 10)) && found[1] >= found[2] * 8 / 10 && found[3] >= found[2] * 8 / 10 && beside[0] + beside[1] <= (lvl < 2 ? 0 : TRIES / 100); bad += !good;
+        printf("%s seek8266: mirror %d, signal %+5.1f dB to the noise: first search %3d %%, search again %3d %% (wrong %d), at the old place %3d %% (wrong %d), held %3d %%, frequency not right %d and %d\n", good ? "ok     " : "FAIL   ", m, amp[lvl] ? 20 * log10(amp[lvl] / 7 / sqrt(2)) : -99, found[0] * 100 / TRIES, found[1] * 100 / TRIES, wrong[1], found[3] * 100 / TRIES, wrong[3], found[2] * 100 / TRIES, beside[0], beside[1]);
     }
     return bad != 0;
 }

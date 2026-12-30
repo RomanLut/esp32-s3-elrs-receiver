@@ -2,6 +2,11 @@
 
 Versions of this fork are `hx-1.x.y`: receivers for ESP-01S, D1 mini and ESP32-WROOM-32. Files are in its [releases](https://github.com/RomanLut/esp32-s3-elrs-receiver/releases), or [flash from the browser](https://romanlut.github.io/esp32-s3-elrs-receiver/).
 
+## Unreleased
+
+- **Automatic frequency trim.** The receiver measures how far the transmitter’s crystal is off, up to about ±58 ppm (140 kHz), and tunes itself to it on every channel, also for telemetry. Before, a difference above about 25 to 35 ppm gave no link, and smaller ones cost packets at 50, 100 and 150 Hz. The trim is stored for the next start.
+- **Hybrid switches** now give the six positions of ExpressLRS: 1000, 1275, 1425, 1575, 1725 and 2000 µs.
+
 ## hx-1.0.0 (28 December 2026)
 
 **Experimental: not tested with a real flight controller or in flight.**
