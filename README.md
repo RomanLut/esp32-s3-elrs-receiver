@@ -120,23 +120,6 @@ Run the command from the folder shown. Replace `COM3` with your serial port.
 2. For FC telemetry, enable telemetry on the same UART and discover sensors on the radio.
 3. **With propellers removed**, check that the channels respond. Configure the FC’s failsafe, then switch off the radio to test it. Channel frames should stop, link quality should drop to 0% and the FC should enter failsafe.
 
-## If there is no link
-
-The receiver tries the last packet rate first. The chart assumes the radio is still using that rate.
-
-[![Typical startup time is 1–2 seconds at 250 Hz, 500 Hz or 333 Hz Full, 2–6 seconds at 150 Hz or 100 Hz Full, and 3–8 seconds at 50 Hz.](doc/receiver-startup.svg)](doc/receiver-startup.svg)
-
-> At 50 Hz, connecting usually takes **3–8 seconds**, but occasionally takes up to **25 seconds**.
->
-> **Change packet rates only on the ground.** Switching rates interrupts channel output for up to 20 seconds at 50 Hz.
-
-| Symptom | What to check |
-| --- | --- |
-| LED blinks rapidly | Exit Wi-Fi setup. Restart the receiver with the radio on. |
-| No radio link | Check the [packet rate and ELRS version](#supported-modes), then verify the binding phrase. |
-| Link but no channels | Check the UART wiring and Serial RX. For Model Match, set **Receiver number** to match the radio (0–63). Leave it blank to disable. |
-| Unreliable telemetry | Power only one receiver with the same phrase at a time. Simultaneous replies interfere. |
-
 ## Web page
 
 To reopen [Wi-Fi setup](#binding), use **WiFi Connectivity → Enable Rx WiFi** in the ExpressLRS Lua script while disarmed. Alternatively, power up without the radio and wait **60 seconds**. On ESP32 you can also hold **BOOT** for one second while disconnected.
