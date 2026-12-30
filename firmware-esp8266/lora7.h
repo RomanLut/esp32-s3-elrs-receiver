@@ -222,6 +222,17 @@ static bool lora7_first(lora_pkt_t *o, bool (*early)(void), bool (*fits)(const l
     if (fits(o)) return q >= 24 * data || lora7_check(early);
     return lora_repair(o, early, fits) && (q >= 24 * data || o->sure);
 }
+// lora_settle() for a packet whose sync chirps and down-chirps are in the recording. Two of each added up, and only the tones up to 3 bins from the expected ones: weak signals.
+static int lora7_tone(int32_t s, bool up, int zero) {                // of the symbols at s and one later. The sync chirps have the values 8 and 16
+    const int mask = L_CHIPS - 1; uint32_t sum[7] = {0}; int b = 0;
+    for (int n = 0; n < 2; n++) { const uint32_t e = (lora7_all(s + n * L_SYM, up) >> 10) + 1; for (int k = 0; k < 7; k++) sum[k] += L_any[(zero + k - 3 + (up ? 8 + 8 * n : 0)) & mask] / e; }
+    for (int k = 1; k < 7; k++) if (sum[k] > sum[b]) b = k;
+    const uint32_t u = b < 6 ? lora_root(sum[b + 1]) : 0, d = b ? lora_root(sum[b - 1]) : 0, m = lora_root(sum[b]) + 1; return 16 * (zero + b - 3) + (u > d ? (int)(16 * u / (m + u)) : -(int)(16 * d / (m + d)));
+}
+static void lora7_settle(lora_pkt_t *o) {
+    const int32_t s = o->sfd; if (s < 2 * L_SYM + 40 || s + 2 * L_SYM > (L_n - 8) * 13) return;
+    lora7_tables(0); lora_offset(0, L_n); const int zero = (o->cfo16 + 8) >> 4, up = lora7_tone(s - 2 * L_SYM, true, zero); lora_settle(o, up, lora7_tone(s, false, zero), 16);
+}
 // A packet found by the two above, if all of it up to the first redundancy is in the same recording. *pos as they leave it, the right place afterwards.
 static bool lora7_direct(int32_t *pos, int c16, lora_pkt_t *o, bool (*early)(void), bool (*fits)(const lora_pkt_t *)) {
     static const int8_t alt[3] = {0, -1, 1}; const int32_t need = (17 * L_SYM) / 4 + lora_symbols(8 * L_nb) * L_SYM;
@@ -229,7 +240,8 @@ static bool lora7_direct(int32_t *pos, int c16, lora_pkt_t *o, bool (*early)(voi
         const int32_t s = *pos + (alt[a] - 2) * L_SYM; int err, drift; if (s < 40 || s + need > (L_n - 10) * 13) continue;
         if (!lora7_track(s, c16, o, &err, &drift, 100)) continue;
         if (!lora7_more(lora_symbols(8 * L_nb) - 1)) continue;      // the start was corrected, and the last symbol now ends behind the recording
-        *pos = s + 2 * L_SYM - err * CHIP / 16; o->sfd = *pos; o->cfo16 = c16 + ((drift + 8) >> 4); return lora7_first(o, early, fits);
+        *pos = s + 2 * L_SYM - err * CHIP / 16; o->sfd = *pos; o->cfo16 = c16 + ((drift + 8) >> 4); if (!lora7_first(o, early, fits)) return false;
+        lora7_settle(o); return true;
     }
     return false;
 }

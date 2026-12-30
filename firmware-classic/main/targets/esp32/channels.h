@@ -9,6 +9,7 @@ enum { CHANNELS = 16 };
 static int scale_to(int x, int a, int b, int c, int d) { return ((x - a) * (d - c) * 2 / (b - a) + c * 2 + 1) / 2; }       // rounds like ELRS' fmap()
 static int crsf_us(int v) { return scale_to(v, 172, 1811, 988, 2012); }
 static int channel_part(int v, int top) { return v * (1792 - 191) / top + 191; }
+static int switch_part(int v) { return v > 5 ? 992 : !v ? 191 : v == 5 ? 1792 : 240 * v + 391; }      // Hybrid: 1000, 1275, 1425, 1575, 1725, 2000 us, 6 and 7: the middle. Not even steps, as in ExpressLRS
 // "Hybrid" mode names the switch in the packet, "Wide" mode takes it from the slot number. Returns the radio's power code if the packet carries it, otherwise -1.
 static int channels_unpack(const uint8_t p[8], uint8_t slot, bool hybrid, uint16_t ch[CHANNELS]) {
     uint64_t v = 0; for (int i = 0; i < 5; i++) v |= (uint64_t)p[1 + i] << (8 * i);
@@ -17,7 +18,7 @@ static int channels_unpack(const uint8_t p[8], uint8_t slot, bool hybrid, uint16
     if (hybrid) {
         const int k = s >> 3 & 7;
         if (k >= 6) ch[11] = (uint16_t)channel_part(s & 15, 15);
-        else ch[5 + k] = (uint16_t)((s & 7) > 5 ? 992 : channel_part(s & 7, 5));      // six positions, or the middle
+        else ch[5 + k] = (uint16_t)(switch_part(s & 7));      // six positions, or the middle
     } else {
         const int k = ((slot & 7) + (slot >> 3 & 1)) & 7;
         if (k == 7) return s & 63;

@@ -12,7 +12,7 @@ Turn an **ESP-01S**, **D1 mini** or **ESP32-WROOM-32** into a 2.4 GHz ExpressLRS
 
 ## Supported modes
 
-Use **ELRS 4.x at 2.4 GHz** with a binding phrase. **We recommend 250 Hz.** The receiver automatically follows the radio’s LoRa rate and telemetry ratio.
+Use **ELRS 4.x at 2.4 GHz** with a binding phrase. **We recommend 250 Hz.** The receiver automatically follows the radio’s LoRa rate and telemetry ratio. It also corrects the frequency difference between the two crystals, up to about ±58 ppm.
 
 | Packet rate | Channel settings |
 | --- | --- |

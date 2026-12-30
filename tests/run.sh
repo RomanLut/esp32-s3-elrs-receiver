@@ -15,6 +15,7 @@ chip chips8266 chips_test.c -DCHIP_8266 -I../firmware-esp8266
 for t in crsf downlink wifi agc drift doubt weak seek slow fast; do      # wifi: the radio's "Enable Rx WiFi". drift: a crystal that warms up, packets that come early and late.
     chip "${t}8266" "${t}8266_test.c" -I../firmware-esp8266               # doubt: wrong packets with a right checksum. weak: at the edge of the range. seek: how weak a lost link is found again.
 done                                                                      # slow: 150 Hz, 100 Hz Full, 50 Hz. fast: 500 Hz, 333 Hz Full
+chip trim trim_test.c
 chip chipsc3 chips_test.c -DCHIP_C3 -I../firmware-c3/main/targets/esp32c3
 chip c3_run c3_run_test.c -finstrument-functions -I../firmware-c3/main/targets/esp32c3      # its receiver loop with a made-up radio
 chip classic_filter classic_filter_test.c -I../firmware-classic/main/targets/esp32

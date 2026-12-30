@@ -17,6 +17,7 @@ enum { LONG_M = 256, LONG_LEAD = 24 };                            // chips of th
 typedef struct { int sf, cr, nb; } long_fmt_t;                    // spreading factor, coding 4/cr, packet bytes
 typedef struct { float t, cfo, score; int nsym, spare, wrong; uint8_t p[16]; } long_out_t;       // t: start of the first sync chirp, samples; cfo: Hz; score: mean of best over average power; nsym: data symbols used; spare: bits of redundancy among them, -1: none was needed; wrong: bits the correction changed
 static bool long_mirrored;                                        // the recording was turned around (elrs_mirror), and with it the sign of the frequency offset
+static float long_trim;                                           // of the synthesizer, as a part of the frequency: the transmitter's crystal is off by this and by cfo
 static bool (*long_late)(void);                                   // true: no time for more symbols; the message itself is always read to its end
 static int long_symbols(const long_fmt_t *f) { const int bits = f->cr * 2 * f->nb; return f->sf < 7 ? (bits + f->sf - 1) / f->sf : 8 + (bits - 8 * (f->sf - 2) + f->sf - 1) / f->sf; }
 static int long_data(int sf) { return (17 << sf) / 2 + (sf < 7 ? 4 << sf : 0); }        // samples from the first sync chirp to the first data symbol: 2 up, 2.25 down, below SF7 2 fixed ones
@@ -120,7 +121,7 @@ static bool HOT long_decode(const int16_t *q, int ny, const long_fmt_t *f, float
     o->t = t; o->cfo = c * unit; if (known) c = cfo / unit + (c - cfo / unit) * (sf < 7 ? .15f : .4f);
     const int whole = (int)floorf(c + .5f); if (fabsf(c - (float)whole - long_frac) > .04f) long_mix(c - (float)whole);
     // One crystal makes the transmitter's carrier and its chips: the symbols are shorter by the same fraction as the carrier is higher
-    const float ppm = (long_mirrored ? -o->cfo : o->cfo) / 2440e6f, len = (float)N * (1 - ppm), first = t + (float)long_data(sf) * (1 - ppm);
+    const float ppm = (long_mirrored ? -o->cfo : o->cfo) / 2440e6f + long_trim, len = (float)N * (1 - ppm), first = t + (float)long_data(sf) * (1 - ppm);
     float soft[8][26]; memset(soft, 0, sizeof soft); const int ns = long_symbols(f); int used = 0, bits = 0; float score = 0; bool sure = fits != NULL;
     for (int j = 0, bit = 0; j < ns; j++) {
         if (j == message && sure && !long_codewords(f, soft, 4, o->p) && fits(o->p)) { o->nsym = used; o->spare = -1; o->score = score / (float)used; return true; }

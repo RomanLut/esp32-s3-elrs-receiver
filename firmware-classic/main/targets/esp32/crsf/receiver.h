@@ -71,7 +71,7 @@ static void HOT hw_listen(void) {
 // ---- receiving ----
 static int64_t hw_now(void) { return esp_timer_get_time(); }
 static unsigned tune_most;
-static void hw_tune(int ch) { const uint32_t c = esp_cpu_get_cycle_count(); ELRS_TUNE_CH(ch); const unsigned d = esp_cpu_get_cycle_count() - c; if (d > tune_most) tune_most = d; }
+static void hw_tune(int ch) { const uint32_t c = esp_cpu_get_cycle_count(); ELRS_TUNE(2396 + ch, 410 + trim_at(trim_now, 2396 + ch)); const unsigned d = esp_cpu_get_cycle_count() - c; if (d > tune_most) tune_most = d; }
 static bool HOT hw_record(int64_t start, int want) {
     stream_plan(want, link_solo); xTaskNotifyGive(work_task); return stream_record(start);
 }
@@ -134,7 +134,7 @@ static int IRAM_ATTR __attribute__((noinline)) tone_play(uint32_t at, uint32_t o
 }
 static void HOT hw_reply(int64_t launch, int ch) {
     tone_table(); const int64_t t0 = esp_timer_get_time();
-    ELRS_TUNE_FAST(2398u + (unsigned)ch); const uint32_t tone0 = DPORT_REG_READ(TONE1) & ~BIT(18), frac0 = REG_READ(TFRAC), conv0 = DPORT_REG_READ(TCONV); txcal_debuge_mode(0);
+    ELRS_TUNE(2398 + ch, trim_at(trim_now, 2398 + ch)); const uint32_t tone0 = DPORT_REG_READ(TONE1) & ~BIT(18), frac0 = REG_READ(TFRAC), conv0 = DPORT_REG_READ(TCONV); txcal_debuge_mode(0);
     int att = 43 + tx_back - (int8_t)DPORT_REG_READ(TPWR); att = att < 0 ? 0 : att > 127 ? 127 : att; T.att = att;      // the level of esp_phy_wifi_tx_tone(1, ch, tx_back)
     REG_WRITE(TFRAC, frac0 & ~3u); const uint32_t on = (tone0 & 0xf0000000u) | BIT(18) | ((unsigned)-att & 255) << 10; const int64_t ready = esp_timer_get_time(); const int took = (int)(ready - t0); if (took > T.setup) T.setup = took;
     if (launch - ready > 500) core_nap(launch - 300);
@@ -145,13 +145,14 @@ static void HOT hw_reply(int64_t launch, int ch) {
 }
 // ---- settings, in the flash ----
 enum { AFTER_USUAL = 60, AFTER_LEAST = 20 };
-static struct { bool bound; uint8_t uid[6]; uint16_t after; char ssid[33], pass[65]; int rate; } S;      // after: the web page opens by itself so many seconds after the power-on without a link, 0: never
+static struct { bool bound; uint8_t uid[6]; uint16_t after; char ssid[33], pass[65]; int rate, trim; } S;      // after: the web page opens by itself so many seconds after the power-on without a link, 0: never
 static void settings_load(void) {
     nvs_handle_t h; uint8_t v; size_t n = 6; S.after = AFTER_USUAL; S.rate = -1; if (nvs_open("elrs", NVS_READONLY, &h) != ESP_OK) return;
     S.bound = nvs_get_blob(h, "uid", S.uid, &n) == ESP_OK && n == 6; if (nvs_get_u8(h, "model", &v) == ESP_OK && v < 64) elrs_model = v; if (nvs_get_u8(h, "tlm", &v) == ESP_OK) tlm_on = v != 0;
     if (nvs_get_u8(h, "power", &v) == ESP_OK) tlm_power_set(v);
     nvs_get_u16(h, "after", &S.after); n = sizeof S.ssid; if (nvs_get_str(h, "ssid", S.ssid, &n) != ESP_OK) S.ssid[0] = 0; n = sizeof S.pass; if (nvs_get_str(h, "pass", S.pass, &n) != ESP_OK) S.pass[0] = 0;
     if (nvs_get_u8(h, "rate", &v) == ESP_OK) for (int k = 0; k < RATES; k++) if (elrs_rates[k].code == v) S.rate = k;
+    int16_t t; if (nvs_get_i16(h, "trim", &t) == ESP_OK && abs(t) <= TRIM_MAX) S.trim = t;
     nvs_close(h);
 }
 static bool settings_store(void) {
@@ -160,9 +161,13 @@ static bool settings_store(void) {
     ok &= nvs_set_u8(h, "model", elrs_model) == ESP_OK && nvs_set_u8(h, "tlm", tlm_on) == ESP_OK && nvs_set_u8(h, "power", tlm_powers[tlm_power].mw) == ESP_OK && nvs_set_u16(h, "after", S.after) == ESP_OK && nvs_set_str(h, "ssid", S.ssid) == ESP_OK && nvs_set_str(h, "pass", S.pass) == ESP_OK;
     ok &= nvs_commit(h) == ESP_OK; nvs_close(h); return ok;
 }
-static void hw_keep_rate(int k) {                 // once per link at a new rate: the link stands still for a few ms
-    if (S.rate == k) return;
-    S.rate = k; nvs_handle_t h; if (nvs_open("elrs", NVS_READWRITE, &h) != ESP_OK) return; nvs_set_u8(h, "rate", (uint8_t)elrs_rates[k].code); nvs_commit(h); nvs_close(h);
+static bool keep_off;                             // bench: a trim given by hand is not to be stored
+static void hw_keep(int k, int trim) {            // once per link at a new rate or trim: the link stands still for a few ms. So not before the arm switch is known, and not while armed
+    if (keep_off || !C.fresh || H.armed || C.chan[4] > 992) return;
+    static bool done; if (done || abs(trim - S.trim) < TRIM_KEEP) trim = S.trim;
+    done = true;
+    if (S.rate == k && S.trim == trim) return;
+    S.rate = k; S.trim = trim; nvs_handle_t h; if (nvs_open("elrs", NVS_READWRITE, &h) != ESP_OK) return; nvs_set_u8(h, "rate", (uint8_t)elrs_rates[k].code); nvs_set_i16(h, "trim", (int16_t)trim); nvs_commit(h); nvs_close(h);
 }
 // Six numbers with commas between them: the UID itself, as on the page of ExpressLRS. Anything else is a phrase.
 static void uid_from_text(const char *t, uint8_t u[6]) {
@@ -202,7 +207,7 @@ void app_main(void) {
     radio_start(); if (!stream_setup()) web_restart();
     xTaskCreatePinnedToCore(work, "work", 8192, NULL, 5, &work_task, 1); hw_wait();
     esp_task_wdt_reconfigure(&(esp_task_wdt_config_t){.timeout_ms = 3000, .idle_core_mask = 0, .trigger_panic = true}); esp_task_wdt_add(NULL);      // this task never sleeps for long, so the idle task of its core cannot be the measure
-    link_begin(); rate_last = S.rate; C.lost_us = C.now = hw_now(); button_at = hw_now(); if (S.bound) bind_now();
+    link_begin(); rate_last = S.rate; trim_set = S.trim; trim_to(trim_set); C.lost_us = C.now = hw_now(); button_at = hw_now(); if (S.bound) bind_now();
 #ifdef ELRS_BENCH
     bench(); (void)usual;
 #else

@@ -352,6 +352,16 @@ static bool lora_seek(int32_t *pos, int c16, lora_pkt_t *o, bool (*fits)(const l
     }
     return false;
 }
+// The search measures the frequency offset c16 in windows that begin anywhere in a symbol, and it can be more than half a tone step off then. lora_track() brings it back from less than that; from
+// farther away it settles a whole step beside the right one. No packet is lost that way, but the synthesizer is trimmed by this offset (trim.h). So measure again where the symbols are known to begin:
+// up and down are the tones of an up-chirp and of a down-chirp of the packet, 1/16 bin, without the value of the symbol. An offset moves both the same way, a wrong start turns them apart.
+// step: 16 where lora_track() has already found the part of a step.
+static void lora_settle(lora_pkt_t *o, int up, int down, int step) {
+    const int wide = 16 << L_sf; int x = (up + down - 2 * o->cfo16) & (wide - 1); if (x >= wide / 2) x -= wide;
+    const int c = o->cfo16 + (step > 1 ? ((x + step) >> 5) * 16 : x >> 1); int late = (up - c) & (wide - 1); if (late >= wide / 2) late -= wide;
+    if (abs(x) > 64 || abs(late) > 64) return;                     // over two bins off: not the tones of this packet
+    o->cfo16 = c; o->sfd -= late * CHIP / 16;
+}
 // Find the next packet from time *pos on. *pos moves on. Returns false at the end of the recording.
 static bool lora_find(int32_t *pos, lora_pkt_t *o) {
     lora_offset(0, L_n); L_rot = 0; int run = 0, last = -9, q; const int32_t end = (L_n - 8) * 13;
@@ -378,7 +388,10 @@ static bool lora_find(int32_t *pos, lora_pkt_t *o) {
             if (r >= 90) break;
         }
         L_rot = 0;
-        if (top >= 0) { *pos = o->sfd + 26 * SYM; return true; }
+        if (top >= 0) {
+            const int32_t s = o->sfd; if (s >= 40 && s + 4 * SYM < end) { lora_offset(0, L_n); const int u = lora_peak(s + 9 * SYM / 4, true, &q), up = 16 * u - 16 + (lora_between(L_re, u) >> 4), d = lora_peak(s, false, &q); lora_settle(o, up, 16 * d + (lora_between(L_re, d) >> 4), 1); }
+            *pos = o->sfd + 26 * SYM; return true;
+        }
         t = *pos - 2 * SYM; run = 0;
     }
     return false;

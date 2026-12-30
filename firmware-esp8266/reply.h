@@ -71,7 +71,7 @@ static bool IRAM_ATTR scale_set() {               // written and read back befor
 static bool IRAM_ATTR pll_ok() { return (ana_rd(7) & 0xD8) == 0xC0; }
 // Bit 7 is the one libphy's wait_rfpll_cal_end() waits for. Bits 3 and 4 were set at 2100-2300 MHz, below the range (TXPLL); they were not set at 2700-2900.
 // The synthesizer stays in the middle of the channel, as for receiving. So what leaks of its carrier and the mirrored signal fall into the channel too, and no tuning is needed after
-// a reply: the first packet after it would come while the frequency still settles. No correction of the frequency either: the reply is then 14 kHz off the transmitter's own.
+// a reply: the first packet after it would come while the frequency still settles. The channel table holds the trim (trim.h), so a reply goes out on the transmitter's own frequency.
 static inline bool ours(int slot) { return T.mode && H.denom >= 2 && !(slot & (H.denom - 1)); }
 static void HOT reply_codes(const uint8_t *pkt) {     // 8 or 13 bytes
     static const uint16_t mid[7] = {8, 16, DOWN, DOWN, QUARTER, 1, 1}; const int pre = rp->preamble, m = rp->sf < 7 ? 7 : 5;       // the two fixed chirps only at SF5 and SF6

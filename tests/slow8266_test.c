@@ -22,10 +22,20 @@ static void packet(uint8_t *p) {
     if (L_nb == 13) { const unsigned c = full_crc(p, 11, 0x123); p[11] = (uint8_t)c; p[12] = (uint8_t)(c >> 8); } else { p[0] &= 3; const unsigned c = elrs_crc14(p, 7, 0x123); p[0] |= (c >> 8) << 2; p[7] = (uint8_t)c; }
 }
 static void clear(void) { memset(re, 0, sizeof re); memset(im, 0, sizeof im); }
-static int rate(int which) {
+static int rate(int which, bool first) {                          // first: only the test of the first packet
     static uint32_t keep[1300], work[1300]; static uint16_t part[1280]; L_buf = rec; L_keep = keep; L7_work = (int32_t *)work; L_part = part; hz = which; int fail = 0; enum { ALL = 1000 };
     lora7_format(hz == 50 ? 8 : 7, hz == 100 ? 13 : 8); const int N = hz == 150 ? 4050 : hz == 100 ? 5825 : 7250, C = 1 << L_sf, look = hz == 50 ? 7600 : 5200, deeper = hz == 50 ? 3 : 0;
     const bool packed = hz != 150; const double noise = packed ? 7 : 70;
+    if (first) for (int k = 0; k < 3; k++) {    // the first packet: the search can be more than half a bin off, and lora7_track() then settles a whole bin beside the offset. lora7_settle() has to find that
+        const int db[3] = {0, -8 - deeper, -10 - deeper}; int bad = 0, lost = 0, before = 0, all = 0; L_pack = true; L_n = N;
+        for (int i = 0; i < 1160; i++) {
+            L_mirror = i & 1; const int off = i / 2 % 29 - 14, c16 = i % 97 - 60; uint8_t p[13]; packet(p); clear(); air7(re, im, N, p, LEAD * .65 - 12 * C + 2 + rand() % 3, c16 + off, 7 * pow(10, db[k] / 20.) * sqrt(2)); air_keep(rec, re, im, N, 7);
+            int e, drift; lora_pkt_t o; if (!lora7_track(LEAD * 13, c16, &o, &e, &drift, 448) || !drift) { lost++; continue; }
+            o.sfd = LEAD * 13 + 2 * L_SYM - e * CHIP / 16; o.cfo16 = c16 + ((drift + 8) >> 4); all++; before += abs(o.cfo16 - c16 - off) > 5; lora7_settle(&o); bad += abs(o.cfo16 - c16 - off) > 5;
+        }
+        const bool no = bad > (k ? all / 50 : 0) || lost > all; fail += no; printf("%s slow8266: %d Hz, signal %d dB to the noise, first packet up to %d Hz off: beside the frequency %d of %d, without another look %d (not measured %d)\n", no ? "FAIL   " : "ok     ", hz, db[k], 14 * 812500 / C / 16, bad, all, before, lost);
+    }
+    if (first) return fail;
     for (int m = 0; m < 2; m++) for (int k = 0; k < 5; k++) {    // the edge of the range, with the timing measured at 250 Hz: a third of a chip, one in five 3 chips late. Last: strong, clipped
         const int db[5] = {0, -9 - deeper, -11 - deeper, -12 - deeper, 20}, want[5] = {1000, 990, hz == 100 ? 920 : 935, hz == 100 ? 640 : hz == 50 ? 700 : 810, 1000}; int ok[4] = {0}, wrong = 0, sure = 0; L_mirror = m; L_n = N; L_pack = packed;
         for (int i = 0; i < ALL; i++) {
@@ -98,6 +108,6 @@ static int full(void) {      // 13-byte packets: channels, the short form of eac
     printf("%s slow8266: %d Full packets to channels and to the short form, replies: %d wrong\n", bad ? "FAIL   " : "ok     ", M, bad); return bad != 0;
 }
 int main(int argc, char **argv) {
-    const int only = argc > 1 ? atoi(argv[1]) : 0; int fail = full(); for (int k = 0; k < 3; k++) { const int r[3] = {150, 100, 50}; if (!only || only == r[k]) fail += rate(r[k]); }
+    const int only = argc > 1 ? atoi(argv[1]) : 0; int fail = full(); for (int k = 0; k < 6; k++) { const int r[3] = {150, 100, 50}; if (!only || only == r[k % 3]) fail += rate(r[k % 3], k > 2); }
     return fail != 0;
 }
